@@ -13,5 +13,56 @@
   ],
   "gate_commands": {},
   "deploy_surfaces": {},
-  "environment_command": ["sh", ".exophial/gate/prepare-oracle-env.sh"]
+  "environment_command": ["sh", ".exophial/gate/prepare-oracle-env.sh"],
+  "oracle_toolchain": [
+    {
+      "name": "node",
+      "check": "node --version",
+      "purpose": "Run npm/prettier in prepare-oracle-env.sh and TypeScript checks",
+      "install": "Install Node.js 24",
+      "required": true,
+      "group": "core"
+    },
+    {
+      "name": "npm",
+      "check": "npm --version",
+      "purpose": "Install prettier devDependency in prepare-oracle-env.sh",
+      "install": "Install npm",
+      "required": true,
+      "group": "core"
+    },
+    {
+      "name": "npx",
+      "check": "npx --version",
+      "purpose": "Invoke local npm binaries in oracle checks",
+      "install": "Install npm",
+      "required": true,
+      "group": "core"
+    },
+    {
+      "name": "uv",
+      "check": "uv --version",
+      "purpose": "Sync locked Python environment in prepare-oracle-env.sh",
+      "install": "Install uv",
+      "required": true,
+      "group": "python"
+    },
+    {
+      "name": "forge",
+      "check": "forge --version",
+      "purpose": "Compile and test Foundry Solidity contracts",
+      "install": "Install Foundry",
+      "required": true,
+      "group": "core"
+    },
+    {
+      "name": "cast",
+      "check": "cast --version",
+      "purpose": "Query chain state and compute keccak/ABI checks",
+      "install": "Install Foundry",
+      "required": true,
+      "group": "core"
+    }
+  ],
+  "oracle_data_dirs": [".npm", ".cache/uv"]
 }
