@@ -18,6 +18,13 @@ gate:
 # Where `exophial spec generate` writes unified spec instances (repo-relative).
 spec_dir: "contracts/specs"
 
+oracle_entrypoints:
+  - "env/reconciler/tests/*.py"
+  - "scripts/*.py"
+  - "scripts/*.sh"
+  - "stack/scripts/*.py"
+  - "stack/scripts/*.sh"
+
 # Config-owned model-routing policy for the intake spec derivation (exo-beb /
 # worker-model ADR D3). `exophial error` / `exophial feature` / `exophial specify`
 # route through `ops.typed_intake.resolve_derivation_model`, which loads THIS
