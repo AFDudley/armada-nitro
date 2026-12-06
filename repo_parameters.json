@@ -46,22 +46,6 @@
       "install": "Install uv",
       "required": true,
       "group": "python"
-    },
-    {
-      "name": "forge",
-      "check": "forge --version",
-      "purpose": "Compile and test Foundry Solidity contracts",
-      "install": "Install Foundry",
-      "required": true,
-      "group": "core"
-    },
-    {
-      "name": "cast",
-      "check": "cast --version",
-      "purpose": "Query chain state and compute keccak/ABI checks",
-      "install": "Install Foundry",
-      "required": true,
-      "group": "core"
     }
   ],
   "oracle_data_dirs": [".npm", ".cache/uv"]
