@@ -134,6 +134,19 @@ RUN cd /src/community-staking-module && forge build
 RUN git -C /src/community-staking-module checkout -B develop
 RUN cd /src/community-staking-module && just deps
 
+# metalex-cybercorps-contracts: MetaLeX's CyberAgreementRegistry/RoundManager/DealManager
+# protocol (env/reconciler/modules/metalex.py). env/reconciler/metalex_deploy/
+# ArmadaNitroFixturenetDeploy.s.sol -- this repo's own fixturenet-agnostic bootstrap +
+# deploy script, never part of this repo's own forge project -- is copied into the cloned
+# checkout's script/ directory before the build, so it compiles into the same /root/.svm
+# cache this stage already populates; forge build alone otherwise.
+FROM toolchain AS src-metalex-cybercorps-contracts
+ARG SRC_METALEX_CYBERCORPS_CONTRACTS_REPO
+ARG SRC_METALEX_CYBERCORPS_CONTRACTS_COMMIT
+RUN /clone-source.sh "$SRC_METALEX_CYBERCORPS_CONTRACTS_REPO" "$SRC_METALEX_CYBERCORPS_CONTRACTS_COMMIT" metalex-cybercorps-contracts
+COPY env/reconciler/metalex_deploy/ArmadaNitroFixturenetDeploy.s.sol /src/metalex-cybercorps-contracts/script/armada-nitro-fixturenet-deploy.s.sol
+RUN cd /src/metalex-cybercorps-contracts && forge build
+
 # ============================ circuits =====================================
 # Armada's circuit build (docs/tasks/E9-operability.md): fetched, verified and
 # extracted once, here. Keyed ONLY by the armada-circuits pins (ARGs): a lock file
@@ -222,6 +235,7 @@ COPY --from=src-aave-v3-origin            /src/aave-v3-origin            /src/aa
 COPY --from=src-lido-core                 /src/lido-core                 /src/lido-core
 COPY --from=src-armada-poc                /src/armada-poc                /src/armada-poc
 COPY --from=src-community-staking-module  /src/community-staking-module  /src/community-staking-module
+COPY --from=src-metalex-cybercorps-contracts /src/metalex-cybercorps-contracts /src/metalex-cybercorps-contracts
 
 # Merge the HOME caches the stages populated so jobs compile offline. These stores
 # are content-addressed (solc by version, Yarn archives by hash, hardhat compilers
@@ -233,6 +247,7 @@ COPY --from=src-aave-v3-origin            /root/.svm/  /root/.svm/
 COPY --from=src-lido-core                 /root/.svm/  /root/.svm/
 COPY --from=src-armada-poc                /root/.svm/  /root/.svm/
 COPY --from=src-community-staking-module  /root/.svm/  /root/.svm/
+COPY --from=src-metalex-cybercorps-contracts /root/.svm/  /root/.svm/
 COPY --from=contracts                     /root/.svm/  /root/.svm/
 COPY --from=solc-pool                     /root/.svm/  /root/.svm/
 # Yarn global cache: the yarn-installing stages (stablecoin-evm, lido-core, CSM).

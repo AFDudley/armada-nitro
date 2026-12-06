@@ -44,6 +44,9 @@
       "groupKeyFile": "group-pubkey.json"
     }
   },
+  "metalex": {
+    "deploy": {}
+  },
   "armada_sol": {
     "deploy": {
       "maxBatch": 8,

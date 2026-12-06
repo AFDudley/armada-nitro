@@ -35,6 +35,12 @@
       "repo": "lidofinance/community-staking-module",
       "ref": "develop",
       "commit": "ef4eb70640c679d0ca6ad2a5d15339f55a9b0d40"
+    },
+    {
+      "name": "metalex-cybercorps-contracts",
+      "repo": "MetaLex-Tech/cybercorps-contracts",
+      "ref": "develop",
+      "commit": "1b6f4a6f9bd9d0931f8124edd294ac3cf616dc6d"
     }
   ],
   "weth9": {

@@ -16,14 +16,13 @@ the target file.
 
 from __future__ import annotations
 
-from typing import Any, cast
-
 import argparse
 import importlib
 import json
 import os
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 from reconciler.context import CastError, Context, ReconcileError
 
@@ -37,6 +36,7 @@ MODULE_ORDER = [
     "lido",
     "armada",
     "armada_nitro",
+    "metalex",
     "armada_sol",
     "funding",
 ]
