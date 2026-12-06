@@ -56,10 +56,14 @@ intake_derivation:
 # (context_fit_gate.omp_route: a Claude backend's model is `anthropic/<id>`).
 worker_model:
   tiers:
-    default: "pool/5090"
+    default: "anthropic/claude-sonnet-5"
     frontier: "claude-opus-5"
+    haiku: "anthropic/claude-haiku-5-5"
+    local_5090: "vllm/qwen3.8-27b-ablit"
   routing:
     default: default
+
+judge_tier: local_5090
 
 # The ONE LLM transport this deployment reaches a model through (exo-698c / ADR
 # docs/decisions/2026-07-16-llm-transport-seam.md). Config-selected, fail-loud: a
@@ -91,4 +95,8 @@ llm_transport:
 # and writes files through bash.
 workers:
   default:
+    backend: omp
+    credential:
+      command: ["omp", "token", "anthropic"]
+  local_5090:
     tools: [bash, grep, glob]
