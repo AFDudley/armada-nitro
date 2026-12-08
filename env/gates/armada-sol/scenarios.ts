@@ -252,6 +252,40 @@ async function waitForBalance(
   );
 }
 
+/** PoolSol's `shield` ABI (built from the raw source by `poolInterface()`) has unnamed tuple
+ * components, so ethers refuses a named object for a struct argument ("cannot use object value
+ * with unnamed components"); armada-poc's `createShieldRequest()` returns exactly that named-
+ * object shape (`ShieldRequestStruct`: `{preimage: {npk, token: {...}, value}, ciphertext:
+ * {...}}`), built for the real Railgun SDK's own typed contract wrapper, not for a raw-ABI call
+ * like this one. Converts it to the same positional-array shape scenario 2 above builds by hand
+ * (PREIMAGE/SHIELD_CIPHERTEXT). */
+function toPositionalShieldRequest(shieldRequest: {
+  preimage: {
+    npk: string;
+    token: {
+      tokenType: number | bigint;
+      tokenAddress: string;
+      tokenSubID: number | bigint;
+    };
+    value: number | bigint;
+  };
+  ciphertext: { encryptedBundle: [string, string, string]; shieldKey: string };
+}): unknown[] {
+  const { preimage, ciphertext } = shieldRequest;
+  return [
+    [
+      preimage.npk,
+      [
+        preimage.token.tokenType,
+        preimage.token.tokenAddress,
+        preimage.token.tokenSubID,
+      ],
+      preimage.value,
+    ],
+    [ciphertext.encryptedBundle, ciphertext.shieldKey],
+  ];
+}
+
 async function main() {
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf-8"));
   const poolSol: string = manifest.armadaSol.pool;
@@ -459,7 +493,7 @@ async function main() {
   await (await usdc.connect(payer).approve(poolSol, SHIELD_AMOUNT)).wait();
   await (
     await pool.connect(payer).getFunction("shield")(
-      [shieldRequest],
+      [toPositionalShieldRequest(shieldRequest)],
       ethers.ZeroAddress,
     )
   ).wait();
