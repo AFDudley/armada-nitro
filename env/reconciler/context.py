@@ -103,6 +103,11 @@ class Context:
             )
         return result.stdout.strip()
 
+    # cast subcommands that are pure offline computations and take no --rpc-url at all (`cast
+    # keccak <data>` rejects the flag outright: "Usage: cast keccak <DATA>"). Every other
+    # subcommand this method wraps reads real chain state, so --rpc-url is correct for it.
+    _OFFLINE_SUBCOMMANDS = frozenset({"keccak"})
+
     def cast(self, *args: str, chain: str | None = None) -> str:
         """Run a read-only `cast` subcommand; returns stdout, stripped.
 
@@ -110,6 +115,8 @@ class Context:
         env/oracle-rpcs.json), against that reference chain: the call starts at the next vendor
         in round-robin order, and goes to the following vendor when one fails. Each vendor is
         tried at most once per call; when all fail, the error names each vendor's failure."""
+        if args and args[0] in self._OFFLINE_SUBCOMMANDS:
+            return self._run(["cast", *args])
         if chain is None:
             return self._run(["cast", *args, "--rpc-url", self.rpc_url])
         if not _oracle_rpcs:
