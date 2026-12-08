@@ -161,6 +161,16 @@ const SHIELD_REQUEST = `(${PREIMAGE},${SHIELD_CIPHERTEXT})`;
 
 type Verdict = { fn: string; pass: boolean; detail: string };
 
+// Printed immediately (not buffered to the end): the real-proof section below (scenarios 3/4)
+// drives @railgun-community/engine's full merkle-sync machinery, which some Charter PoolSol
+// deployments cannot get through (see the call site comment) -- buffering every verdict to one
+// final loop would silently lose 0/1/2's real on-chain results whenever 3/4 throws first.
+const verdicts: Verdict[] = [];
+function recordVerdict(v: Verdict): void {
+  verdicts.push(v);
+  console.log(`VERDICT ${v.fn} ${v.pass ? "PASS" : "FAIL"} ${v.detail}`);
+}
+
 function poolInterface(source: string): ethers.Interface {
   const errors = [...source.matchAll(/^\s*error (\w+)\(\);/gm)].map(
     (m) => `error ${m[1]}()`,
@@ -312,7 +322,6 @@ async function main() {
   const payer = byAddress(manifest.testAccounts[0].address);
   const pool = new ethers.Contract(poolSol, iface, ethers.provider);
   const usdc = await ethers.getContractAt("MockUSDCV2", usdcAddress);
-  const verdicts: Verdict[] = [];
 
   // 0. Groth16Verifier.isSealed(): the real split-verifier gate shield/transact/transactOwned
   // all reach through a plain staticcall, never a storage read on PoolSol itself (module
@@ -327,7 +336,7 @@ async function main() {
       ethers.provider,
     );
     const sealed: boolean = await verifier.isSealed();
-    verdicts.push({
+    recordVerdict({
       fn: "isSealed",
       pass: sealed,
       detail: `Groth16Verifier ${groth16Verifier} isSealed() = ${sealed}`,
@@ -352,7 +361,7 @@ async function main() {
       events[0]!.args.den === FEE_DEN &&
       stored.num === FEE_NUM &&
       stored.den === FEE_DEN;
-    verdicts.push({
+    recordVerdict({
       fn: "setFeeRatio",
       pass,
       detail: `tx ${receipt!.hash}; FeeRatioSet events ${events.length}; slot 23 = ${stored.num}/${stored.den}`,
@@ -428,7 +437,7 @@ async function main() {
     const computedRoot = treeRoot(poseidon, expectedCommitments);
     const rootsOk = onChainRoot === computedRoot;
 
-    verdicts.push({
+    recordVerdict({
       fn: "shield",
       pass: eventsOk && rootsOk,
       detail:
@@ -551,15 +560,13 @@ async function main() {
       poolSol,
       iface.encodeFunctionData(fn, [batch]),
     );
-    verdicts.push({
+    recordVerdict({
       fn,
       pass: got === "none",
       detail: `real ${shape} proof, root ${root}; reverted ${got} (expected ${expected}; transact now resolves against PoolSol's own root, transactOwned still has no owned circuit)`,
     });
   }
 
-  for (const v of verdicts)
-    console.log(`VERDICT ${v.fn} ${v.pass ? "PASS" : "FAIL"} ${v.detail}`);
   await shutdownEngine();
   return verdicts.every((v) => v.pass) ? 0 : 1;
 }
