@@ -64,4 +64,3 @@ and a genuine 2-of-3 threshold aggregate from the `tools/frost-fixture` Rust cra
 To take a new version: copy `armada-sol/out/HubCustodianSol.sol` from the monorepo at the new
 commit, and write `hub-custodian-sol-provenance.json` again the same way, re-verifying against
 `armada-sol/ArmadaSol/Bytecode/HubCustodian/Code.lean` at that commit.
-
