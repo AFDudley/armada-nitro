@@ -334,8 +334,8 @@ def apply(ctx: Context, observed: dict[str, Any] | None) -> tuple[str, int]:
     ctx.manifest["armadaSol"] = sol
     pool = sol["pool"]
 
-    # Charter HubCustodianSol: `charterHubCustodianGroupKeyFile` is not in any committed target
-    # today, so this stays a no-op until both the target and the vendored source land together.
+    # Charter HubCustodianSol: deploys once the target sets `charterHubCustodianGroupKeyFile`
+    # (env/targets/fixturenet.json does, reusing armada_nitro's own FROST group file).
     charter_action = None
     if _HUB_CUSTODIAN_SOL_SOURCE.exists() and _HUB_CUSTODIAN_SOL_PROVENANCE.exists():
         group_key_file = params.get("charterHubCustodianGroupKeyFile")

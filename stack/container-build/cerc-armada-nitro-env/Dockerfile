@@ -177,7 +177,12 @@ RUN set -e && cd /src/armada-nitro/env \
 
 # ============================ contracts ====================================
 # This repository's contracts, compiled from only the Foundry inputs (remappings
-# live in foundry.toml). Copying just these means env/ changes never recompile
+# live in foundry.toml): src, script, test, lib, and env/armada-sol (the vendored Charter
+# sources test/{PoolSol,HubCustodianSol,AdjudicatorSol,CharterFullStack}.t.sol import via
+# foundry.toml's compilation_restrictions path and the test files' own relative imports --
+# forge build compiles test/ together with src/, so it fails to resolve those imports
+# without this directory, even though nothing in src/ itself depends on it). Copying only
+# these (not the rest of env/) means an env/ change outside env/armada-sol never recompiles
 # contracts. The output (out/, cache/) is copied into the final image.
 FROM toolchain AS contracts
 COPY foundry.toml foundry.lock /src/armada-nitro/
@@ -185,6 +190,7 @@ COPY src /src/armada-nitro/src
 COPY script /src/armada-nitro/script
 COPY test /src/armada-nitro/test
 COPY lib /src/armada-nitro/lib
+COPY env/armada-sol /src/armada-nitro/env/armada-sol
 RUN set -e && cd /src/armada-nitro && forge build
 
 # ============================ solc-pool =====================================

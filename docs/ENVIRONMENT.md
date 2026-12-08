@@ -91,6 +91,8 @@ armada-client's P1-05 reads the first five keys and nothing else. Change them on
   "assets":       { "weth": "0x…", "wstETH": "0x…", "waUSDC": "0x…" },
   "testAccounts": [ { "address": "0x…", "privateKeyFile": "keys/0x….key" } ],
   "armadaSol":    { "pool": "0x…", "deployBlock": 0, "feeAdmin": "0x…", "treasury": "0x…", "maxBatch": 8, "poseidonT3": "0x…", "poseidonT4": "0x…", "monorepoCommit": "<sha>" },
+  "charterHubCustodian": { "hubCustodianSol": "0x…", "frostExternal": "0x…", "groupKeyX": "0x…", "groupKeyY": "0x…" },
+  "charterAdjudicatorSol": { "adjudicatorSol": "0x…", "pool": "0x…", "assets": ["0x…"] },
   "metalex": { "cyberAgreementRegistry": "0x…", "roundManager": "0x…", "dealManager": "0x…", "blockNumber": 0 },
   "usdc":  { "proxy": "0x…", "implementation": "0x…", "masterMinter": "0x…" },
   "cctp":  { "tokenMessenger": "0x…", "messageTransmitter": "0x…", "tokenMinter": "0x…", "domain": 0 },
@@ -121,7 +123,7 @@ IPv4 connections from the fixturenet host.
 | lido | `wstETH.stETH()` = stETH. `submit` 1 ETH mints stETH. `wstETH.stEthPerToken()` = `1e18` (no oracle report ever). Every HashConsensus has zero members |
 | armada | `testingMode()` = false. For each of the 19 `(nullifiers, commitments)` shapes, `getVerificationKey` equals the value from the demo3 pool on Sepolia (`0x5f3324b47b3CFf937BB67C30B362898E193e5216`), read by `cast`. The pool's USDC and CCTP addresses equal the manifest's |
 | armada_nitro | `adjudicator.pool()` = Armada pool. The custodian's group key = the target's. The revocation delay = the target's |
-| armada_sol | The runtime of PoolSol, with the link and immutable bytes set to zero, has the SHA-256 that `env/armada-sol/provenance.json` records from armada-laconic-mono's Lean bytecode statement. The link bytes are the armada module's Poseidon contracts. For each of the 19 shapes, the key in storage equals `getVerificationKey` of the demo3 pool on Sepolia |
+| armada_sol | The runtime of PoolSol, with the link and immutable bytes set to zero, has the SHA-256 that `env/armada-sol/provenance.json` records from armada-laconic-mono's Lean bytecode statement. The link bytes are the armada module's Poseidon contracts. For each of the 19 shapes, the key in storage equals `getVerificationKey` of the demo3 pool on Sepolia. Gated by the target's `charterHubCustodianGroupKeyFile` (set on the fixturenet): Charter `HubCustodianSol`'s runtime (link bytes = its `FROSTExternal`) matches `hub-custodian-sol-provenance.json`'s SHA-256 and its `groupKeyX`/`groupKeyY` equal the configured FROST group; Charter `AdjudicatorSol`'s runtime (immutable `pool`) matches `adjudicator-sol-provenance.json`'s SHA-256 and its `pool()`/`isAsset(...)` match the manifest's `charterAdjudicatorSol` entry |
 | metalex | `CyberAgreementRegistry`, `RoundManager` and `DealManager` each have non-empty deployed bytecode. `CyberAgreementRegistry.SIGNATUREDATA_TYPEHASH()` equals the constant upstream's source hashes (`0xe37d17c3…6486f05`). `CyberAgreementRegistry.DOMAIN_SEPARATOR()` equals the EIP-712 domain hash for name `CyberAgreementRegistry`, version `1`, the target chain id, and the registry's own address |
 | funding | each test account holds ≥ 1,000 USDC and ≥ 100 ETH |
 
