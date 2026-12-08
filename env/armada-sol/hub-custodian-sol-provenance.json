@@ -1,0 +1,21 @@
+{
+  "monorepoCommit": "41e48d1fc18f9996ed0d6b57c10bfc10963d691b",
+  "source": "armada-sol/out/HubCustodianSol.sol",
+  "sourceSha256": "33000ba14e6f0317580137613eb4a14bb6b1bb545b90a71dc1caa0b15c1cb600",
+  "solc": {
+    "version": "0.8.31",
+    "viaIR": true,
+    "optimizerRuns": 200,
+    "evmVersion": "shanghai"
+  },
+  "statement": "armada-sol/ArmadaSol/Bytecode/HubCustodian/Code.lean",
+  "runtimeSha256": "f2efa21a91f66d8eef6ce9a30e0574d067a16961580c0d9a35ef9f74ac130967",
+  "runtimeLength": 1898,
+  "links": {
+    "FROST": [
+      181,
+      800,
+      1631
+    ]
+  }
+}

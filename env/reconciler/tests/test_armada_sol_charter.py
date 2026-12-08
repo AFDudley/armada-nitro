@@ -2,11 +2,13 @@
 module docstring, last section): the generalized compile/link/runtime-check helpers, and the
 new Groth16Verifier / FROSTExternal + HubCustodianSol deploy paths.
 
-None of this exercises env/armada-sol/Groth16Verifier.sol or HubCustodianSol.sol -- they are not
-vendored yet (the module's own gating is dead code against this repository's real state, asserted
-by test_charter_sources_not_yet_vendored below). Every other test here drives the new functions
-directly against a local anvil chain with small synthetic fixtures built in a tmp_path, to prove
-the deploy/link/verify machinery itself is correct ahead of the real vendored sources landing.
+env/armada-sol/HubCustodianSol.sol is the REAL Charter-emitted, Blanc-verified contract
+(armada-laconic-mono @ 41e48d1fc1); test_hub_custodian_sol_vendored_and_runtime_verifies deploys
+it for real, linked against the real src/FROSTExternal.sol, and checks its provenance against
+live EVM bytecode. env/armada-sol/Groth16Verifier.sol is still not vendored (regression guard:
+test_groth16_source_not_yet_vendored). Every other test here drives the new functions directly
+against a local anvil chain with small synthetic fixtures built in a tmp_path, to prove the
+deploy/link/verify machinery itself is correct independent of any one vendored source.
 
 Run: `pytest env/reconciler/tests/test_armada_sol_charter.py` (needs anvil, cast, forge and solc
 0.8.x on PATH; `forge build` must have produced out/FROSTExternal.sol/FROST.json first).
@@ -175,13 +177,59 @@ def ctx(anvil_rpc: str, tmp_path: Path) -> Context:
     )
 
 
-def test_charter_sources_not_yet_vendored() -> None:
-    """Regression guard: the Charter files land in a later, atomic cutover commit (task
-    instructions), never introduced by this prep patch."""
+def test_groth16_source_not_yet_vendored() -> None:
+    """Regression guard: Groth16Verifier.sol lands in a later, atomic cutover commit, never
+    introduced by this patch (env/armada-sol/HubCustodianSol.sol -- the other half -- is now the
+    REAL vendored Charter contract; see test_hub_custodian_sol_vendored_and_runtime_verifies)."""
     assert not armada_sol._GROTH16_SOURCE.exists()
     assert not armada_sol._GROTH16_PROVENANCE.exists()
-    assert not armada_sol._HUB_CUSTODIAN_SOL_SOURCE.exists()
-    assert not armada_sol._HUB_CUSTODIAN_SOL_PROVENANCE.exists()
+
+
+def test_hub_custodian_sol_vendored_and_runtime_verifies(ctx: Context, tmp_path: Path) -> None:
+    """env/armada-sol/HubCustodianSol.sol is the REAL Charter-emitted, Blanc-verified contract
+    (armada-laconic-mono @ 41e48d1fc1), vendored with its exact provenance
+    (hub-custodian-sol-provenance.json). Deploys FROSTExternal (src/FROSTExternal.sol, this
+    repository's real code) and the vendored HubCustodianSol linked against it through
+    `_deploy_charter_hub_custodian`, then proves `_check_runtime` -- the same check `verify()`
+    runs in production -- passes against the live EVM bytecode."""
+    assert armada_sol._HUB_CUSTODIAN_SOL_SOURCE.exists()
+    assert armada_sol._HUB_CUSTODIAN_SOL_PROVENANCE.exists()
+
+    prov = armada_sol._hub_custodian_sol_provenance()
+    group_key_x, group_key_y = _wallet.public_key_xy(_wallet.private_key(5))
+    group_key_file = tmp_path / "group-pubkey.json"
+    group_key_file.write_text(json.dumps({"x": group_key_x, "y": group_key_y}))
+    params = {"charterHubCustodianGroupKeyFile": str(group_key_file)}
+
+    charter, gas_used = armada_sol._deploy_charter_hub_custodian(ctx, params, prov)
+    assert gas_used > 0
+    assert ctx.cast("code", charter["frostExternal"]) != "0x"
+    assert ctx.cast("code", charter["hubCustodianSol"]) != "0x"
+
+    armada_sol._check_runtime(
+        ctx,
+        charter["hubCustodianSol"],
+        prov,
+        link_addresses={"FROST": charter["frostExternal"]},
+        immutable_values={},
+    )
+
+    assert int(ctx.cast("call", charter["hubCustodianSol"], "groupKeyX()(uint256)").split()[0], 10) == int(
+        group_key_x, 16
+    )
+    assert int(ctx.cast("call", charter["hubCustodianSol"], "groupKeyY()(uint256)").split()[0], 10) == int(
+        group_key_y, 16
+    )
+
+    # A mismatched link address (not the real FROSTExternal this was deployed against) is refused.
+    with pytest.raises(Exception):
+        armada_sol._check_runtime(
+            ctx,
+            charter["hubCustodianSol"],
+            prov,
+            link_addresses={"FROST": charter["hubCustodianSol"]},
+            immutable_values={},
+        )
 
 
 def test_compile_source_and_link_and_check_runtime_roundtrip(ctx: Context, tmp_path: Path) -> None:

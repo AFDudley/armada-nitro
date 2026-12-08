@@ -57,14 +57,15 @@ more changes this module is written ahead of:
   It links against FROSTExternal (src/FROSTExternal.sol, this repository's own code, built with
   `forge build`, never vendored) instead of inlining frost-secp256k1-evm/FROST.sol the way
   src/HubCustodian.sol does. `_deploy_charter_hub_custodian()` deploys FROSTExternal fresh, then
-  HubCustodianSol.sol linked against it.
+  HubCustodianSol.sol linked against it. This half has landed: env/armada-sol/HubCustodianSol.sol
+  and hub-custodian-sol-provenance.json are the REAL Charter-emitted, Blanc-verified contract
+  (armada-laconic-mono @ 41e48d1fc1 -- see env/armada-sol/README.md), and the custodian branch
+  below runs for real once a target sets `charterHubCustodianGroupKeyFile`.
 
-Both branches are gated on the vendored source files' presence
-(env/armada-sol/Groth16Verifier.sol, env/armada-sol/HubCustodianSol.sol) plus, for the custodian,
-an explicit `charterHubCustodianGroupKeyFile` target parameter. Neither file exists yet -- the
-Opus contracts this repository already has are not deleted until the Charter files land in the
-same commit -- so every branch below is dead code today: `apply()` and `verify()` behave exactly
-as the plain docstring above describes, with no new manifest key and no new transaction.
+The Groth16Verifier.sol half above is still gated on that source file's presence
+(env/armada-sol/Groth16Verifier.sol) -- it is not vendored yet, so PoolSol's constructor keeps
+taking the plain (no-verifier) argument list and `apply()`/`verify()` behave exactly as the plain
+docstring above describes for that half, with no new manifest key and no new transaction.
 """
 
 from __future__ import annotations
@@ -116,8 +117,10 @@ _OWNED_VERIFICATION_KEYS_SLOT = 25
 _POOL_SEALED_SLOT = 26
 _WORD = 1 << 256
 
-# ---- Charter cutover prep: see the module docstring's last section. Everything below is dead
-# code until env/armada-sol/Groth16Verifier.sol / HubCustodianSol.sol are vendored. ----
+# ---- Charter cutover prep: see the module docstring's last section. The Groth16Verifier.sol
+# half below is dead code until env/armada-sol/Groth16Verifier.sol is vendored; the
+# HubCustodianSol.sol half (from _HUB_CUSTODIAN_SOL_SOURCE on) is real -- that file and its
+# provenance are vendored. ----
 
 _GROTH16_SOURCE = _SOURCE_DIR / "Groth16Verifier.sol"
 _GROTH16_PROVENANCE = _SOURCE_DIR / "groth16-verifier-provenance.json"
@@ -157,9 +160,9 @@ def _compile_source(
     """solc's creation bytecode and its link references for `contract_name`, the sole contract
     in the flattened single-file source at `source`, compiled under `profile` (a provenance
     record's `solc` field: `viaIR`, `optimizerRuns`, `evmVersion`). Shared by every Charter-
-    emitted contract this module deploys (PoolSol, and -- once vendored -- Groth16Verifier.sol
-    and HubCustodianSol.sol), since armada-charter's `contract` command emits all of them the
-    same way: one flattened file, no imports, with foreign libraries linked by name afterward."""
+    emitted contract this module deploys (PoolSol, HubCustodianSol.sol, and -- once vendored --
+    Groth16Verifier.sol), since armada-charter's `contract` command emits all of them the same
+    way: one flattened file, no imports, with foreign libraries linked by name afterward."""
     filename = source.name
     request = {
         "language": "Solidity",
@@ -355,9 +358,9 @@ def apply(ctx: Context, observed: dict[str, Any] | None) -> tuple[str, int]:
 
     ctx.manifest["armadaSol"] = sol
 
-    # Charter cutover prep: see the module docstring. `charterHubCustodianGroupKeyFile` is not in
-    # any committed target today, so this stays a no-op until both the target and the vendored
-    # source land together.
+    # Charter cutover prep: see the module docstring. env/armada-sol/HubCustodianSol.sol is
+    # vendored now, so this branch is live; `charterHubCustodianGroupKeyFile` is not in any
+    # committed target today, so it stays a no-op until a target sets that parameter.
     charter_action = None
     if _HUB_CUSTODIAN_SOL_SOURCE.exists() and _HUB_CUSTODIAN_SOL_PROVENANCE.exists():
         group_key_file = params.get("charterHubCustodianGroupKeyFile")
@@ -536,9 +539,10 @@ def verify(ctx: Context, action: str) -> None:
 
 
 # ---- Charter cutover prep: provenance readers and the HubCustodianSol/FROSTExternal deploy.
-# Dead code until env/armada-sol/Groth16Verifier.sol / HubCustodianSol.sol are vendored (see the
-# module docstring's last section) -- `apply()`/`verify()` above only reach these once the
-# matching vendored source exists.
+# `_groth16_provenance()`/`_deploy_groth16_verifier()` stay dead code until
+# env/armada-sol/Groth16Verifier.sol is vendored (see the module docstring's last section);
+# `_hub_custodian_sol_provenance()`/`_deploy_charter_hub_custodian()` are real -- HubCustodianSol
+# is vendored -- and run once a target sets `charterHubCustodianGroupKeyFile`.
 
 
 def _groth16_provenance() -> dict[str, Any]:
