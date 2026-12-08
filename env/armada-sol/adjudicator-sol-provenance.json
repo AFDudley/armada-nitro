@@ -1,21 +1,22 @@
 {
-  "monorepoCommit": "d10e063492558634f61c39cd6be9e17d0e7dbdd2",
+  "monorepoCommit": "512ab7b70dea2b303c17c5d04ca98756cdd8ddf2",
   "source": "armada-sol/out/AdjudicatorSol.sol",
-  "sourceSha256": "2217e5af59baba5e177f380771db9085b1cbb03ef3872e0c4baac6ab58a3d5bc",
+  "sourceSha256": "cc324aeea559cc33e719d3c6ed97d062c2c29c776a9721fcd0814e4778236084",
   "solc": {
     "version": "0.8.31",
     "viaIR": true,
     "optimizerRuns": 200,
     "evmVersion": "shanghai"
   },
-  "runtimeSha256": "28ec25087d6be88ab3c3fb4670195425e68dbf027e229415bdb3ff686bdc104b",
-  "runtimeLength": 9028,
+  "statement": "armada-sol/ArmadaSol/Bytecode/Adjudicator/Code.lean",
+  "runtimeSha256": "4cc6c86c1e2357932dcb60e5e30b83c9283f4b2bfcaa6cf8f12ea8fbac51d19b",
+  "runtimeLength": 9047,
   "immutables": {
     "pool": [
       1834,
-      3732,
-      4111,
-      8272
+      3738,
+      4169,
+      8321
     ]
   }
 }

@@ -104,14 +104,21 @@ delegate ECDSA keys and no `ChannelAuth` stub. Every call it makes to the pool
 Armada pool function it invokes -- it has no imports and declares no external library, so no
 `links` entry in its provenance.
 
-Unlike `HubCustodianSol.sol`, `adjudicator-sol-provenance.json` has no `statement` field: at
-commit `d10e063492`, `armada-sol/ArmadaSol/Bytecode/` has no `Adjudicator/Code.lean` yet -- this
-contract is not Blanc-verified bytecode-exact the way `HubCustodian`/`Pool` are. Its
-`runtimeSha256` is independently reproduced here instead: compiling `out/AdjudicatorSol.sol` with
-the recorded solc profile (0.8.31, viaIR, 200 runs, shanghai) gives a 9028-byte runtime whose only
-non-constant bytes are the four occurrences of the `pool` immutable (offsets recorded under
-`immutables.pool`); zeroing those and hashing reproduces `runtimeSha256` both from the static
-compile and from an actual anvil deploy's `cast code` read-back.
+Unlike `HubCustodianSol.sol` previously, `adjudicator-sol-provenance.json` now carries a
+`statement` field too: at commit `512ab7b70d`, `armada-sol/ArmadaSol/Bytecode/Adjudicator/
+Code.lean` Blanc-verifies this contract bytecode-exact the same way `HubCustodian`/`Pool` are
+(9047-byte runtime, Cert.lean's own certified SHA-256 `7d674f1ed453a4...be43fd`, immutable
+`pool` offsets `[1834, 3738, 4169, 8321]`). `adjudicator-sol-provenance.json`'s own
+`runtimeSha256` is independently reproduced here instead of copied from that Lean statement
+(same reason `hub-custodian-sol-provenance.json`'s `runtimeSha256` differs from `HubCustodian`'s
+own certified hash: solc's embedded metadata CBOR trailer depends on the compiled file's path
+and content, not just its bytes, so a build at a different path than the monorepo's own
+`armada-sol/out/AdjudicatorSol.sol` hashes differently even though every non-metadata byte,
+including all four `pool` immutable slots, is identical): compiling `out/AdjudicatorSol.sol`
+with the recorded solc profile (0.8.31, viaIR, 200 runs, shanghai) gives the same 9047-byte
+runtime whose only non-constant bytes are the four occurrences of the `pool` immutable (offsets
+recorded under `immutables.pool`); zeroing those and hashing reproduces `runtimeSha256` both from
+the static compile and from an actual anvil deploy's `cast code` read-back.
 
 The `armada_sol` reconciler module deploys it (`_deploy_charter_adjudicator`) in the same place and
 under the same gate as `HubCustodianSol` (a target's `charterHubCustodianGroupKeyFile`), against
@@ -127,8 +134,9 @@ drives the complete note-native lifecycle -- shield, `depositFromNote`, dual EOA
 `transfer` + unshield -- with real BN254 Groth16 proofs at every pool call.
 
 To take a new version: copy `armada-sol/out/AdjudicatorSol.sol` from the monorepo at the new
-commit, and write `adjudicator-sol-provenance.json` again the same way (or, once
-`ArmadaSol/Bytecode/Adjudicator/Code.lean` lands, re-verify against it and add its `statement`).
+commit, and write `adjudicator-sol-provenance.json` again the same way, re-verifying `runtimeLength`/
+`immutables.pool`/`runtimeSha256` against `armada-sol/ArmadaSol/Bytecode/Adjudicator/Code.lean` at
+that commit (the length and offsets, not the Lean module's own metadata-sensitive certified hash).
 
 `test/PoolSol.t.sol` (this repository's own Foundry suite, not vendored) exercises both contracts
 end to end: sealing, shielding a real ERC-20 through real circomlib Poseidon libraries, every

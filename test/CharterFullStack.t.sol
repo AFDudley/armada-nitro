@@ -13,7 +13,7 @@ import {IShieldModule} from 'armada/privacy-pool/interfaces/IShieldModule.sol';
  * @notice End-to-end, real-crypto, note-native Armada + Nitro lifecycle across ALL THREE real
  * Charter contracts together: `PoolSol.sol` + `Groth16Verifier.sol` (env/armada-sol/, armada-sol
  * @ e4d663dcf6), `HubCustodianSol.sol` (armada-laconic-mono @ 41e48d1fc1, a real FROST-only
- * custodian) and `AdjudicatorSol.sol` (armada-laconic-mono @ d10e063492, the note-native channel
+ * custodian) and `AdjudicatorSol.sol` (armada-laconic-mono @ 512ab7b70d, the note-native channel
  * adjudicator). ZERO Opus contracts, ZERO delegate ECDSA keys, ZERO `fallback()` dispatch, ZERO
  * `PayoutHelper`.
  *
@@ -21,7 +21,11 @@ import {IShieldModule} from 'armada/privacy-pool/interfaces/IShieldModule.sol';
  *   a real `Shield` event, a real Poseidon commitment, `merkleRoot()` advancing off the empty tree.
  * - Step B (Note-native deposit): `AdjudicatorSol.depositFromNote` drives a REAL BN254 Groth16
  *   proof through `PoolSol.transact` -> `Groth16Verifier.verify`, recording the channel's held
- *   value as a note (a Poseidon commitment + its preimage), never a plain integer.
+ *   value as a note (a Poseidon commitment + its preimage), never a plain integer. The
+ *   transaction's `boundParams.unshield` is `UnshieldType.none` and the target value is declared
+ *   as `boundParams.publicOutputs[0]` (armada-laconic-mono @ 512ab7b70d's fix: N2a, ZERO raw
+ *   ERC-20 ever leaves `PoolSol` through this call -- `validateUnshield`/`payoutUnshield` are
+ *   no-ops whenever `unshield == none`).
  * - Step C (Conclude): a 2-party channel `[aliceEOA, hubCustodianSol]` concludes through
  *   `AdjudicatorSol.conclude`: Alice's real secp256k1 ECDSA signature recovers via `ecrecover`;
  *   the hub's signature is checked live through `isAuthorizedBy` -> `HubCustodianSol.
@@ -37,7 +41,8 @@ import {IShieldModule} from 'armada/privacy-pool/interfaces/IShieldModule.sol';
  *   payout commitment and clearing the channel's holdings; Alice then calls `PoolSol.transact`
  *   directly with a THIRD real proof to unshield, receiving USDC straight from `PoolSol` at fee 0.
  * - Step E (Negative checks): a tampered proof reverts; a non-FROST (wrong-key) hub signature
- *   fails `conclude`; replaying the same nullifier on a second unshield reverts.
+ *   fails `conclude`; replaying the same nullifier on a second unshield reverts; a deposit whose
+ *   `boundParams.unshield` is `UnshieldType.normal` reverts with `mustNotUnshield()`.
  *
  * @dev Proof generation: armada-circuits' own release artifacts are not reachable from this
  * worktree (private, image-only -- the same constraint test/PoolSol.t.sol's own doc comment
@@ -58,30 +63,22 @@ import {IShieldModule} from 'armada/privacy-pool/interfaces/IShieldModule.sol';
  *
  * @dev `transfer()`'s own `outcomeMismatch` check (`keccak256(abi.encode(exit))==outcomeHash`) and
  * `fingerprintMismatch` check constrain the SAME `(stateHash,outcomeHash)` pair against
- * `statusOf[channelId].fingerprint` -- but `conclude()`'s own fingerprint is derived from
- * `keccak256(abi.encode(vp.outcome))`, a `bytes`-of-`bytes` encoding, never reconcilable
- * byte-for-byte with `keccak256(abi.encode(exit))`, a `bytes`-of-`struct` encoding of a DIFFERENT
- * type (test/AdjudicatorSol.t.sol's own `test_transfer_rejectsOverAllocation` doc comment: "not
- * something this scope defines a convention for"). This file drives `conclude()` for REAL (dual
- * EOA+FROST authorization genuinely sets `finalizesAt`/`turnNumRecord`), then patches ONLY the
- * `fingerprint` word of `statusOf[channelId]` via `vm.store` to the value `transfer()` needs for
- * the SAME `stateHash` -- the identical `vm.store` technique test/AdjudicatorSol.t.sol's own
- * `_setStatus` helper already uses to isolate `transfer()`'s guards, applied here on top of a real
- * `conclude()` call rather than instead of one.
+ * `statusOf[channelId].fingerprint` -- genuinely satisfied here with ZERO `vm.store`: `conclude()`'s
+ * own fingerprint is derived from `outcomeDigest(vp) = keccak256(vp.outcome)` (armada-laconic-mono
+ * @ 512ab7b70d's fix: `keccak encode(vp.outcome)` -> `keccak vp.outcome`), so setting
+ * `vp.outcome = abi.encode(exit)` makes `keccak256(vp.outcome) == keccak256(abi.encode(exit))`
+ * byte-for-byte -- the SAME outcome hash `transfer()` itself recomputes from the caller-supplied,
+ * typed `exit`. `conclude()` runs for real (dual EOA+FROST authorization genuinely sets
+ * `finalizesAt`/`turnNumRecord` AND `fingerprint`), and `transfer()` succeeds against that real
+ * fingerprint with no storage patch of any kind.
  *
- * @dev Empirically verified while writing this file (not a semantic guess, see repo history):
- * `depositFromNote`'s own `unshield=normal` requirement means `PoolSol.transact`'s
- * `payoutUnshield` ALSO pays `noteValue` of real USDC OUT of the pool, straight to
- * AdjudicatorSol's own address (the ONLY address `unshieldNotToAdjudicator` allows as the
- * unshield recipient here). AdjudicatorSol.sol declares an `IERC20` interface but never calls it
- * anywhere in its body -- it has no function that moves its own ERC-20 balance again, so those
- * tokens stay there permanently once received. This is a real, reproducible property of the
- * AS-VENDORED contracts, not a stub or a design choice of this test: AdjudicatorSol's raw ERC-20
- * balance becomes `noteValue`, never 0, immediately after `depositFromNote`, asserted below. The
- * pool itself loses that same `noteValue` from its own balance as a direct result, so this file
- * separately tops up the pool's USDC balance (via `deal`, the same cheatcode
- * test/PoolSol.t.sol's own real-unshield test already uses to fund an unshield target) before
- * Alice's final unshield, modeling the hub's own liquidity reserve funding channel exits.
+ * @dev `depositFromNote`'s own `unshield == UnshieldType.none` requirement (armada-laconic-mono
+ * @ 512ab7b70d's fix) means `PoolSol.transact`'s `validateUnshield`/`payoutUnshield` are no-ops:
+ * NO raw ERC-20 is ever transferred out of `PoolSol` by this call. `AdjudicatorSol`'s own raw
+ * ERC-20 balance (`usdc.balanceOf(address(adjudicator))`) is asserted `== 0` before this test's
+ * first deposit, immediately after it, after `conclude`, after `transfer`, and after Alice's own
+ * final inline `tokenTransfer` unshield at `fee = 0` -- it never moves off zero anywhere in this
+ * lifecycle, matching `AdjudicatorInvariant.lean`'s `depositFromNote_preserves`/`transfer_preserves`.
  */
 interface IFrostOffchainSigner {
     function sign(uint256 scalar, bytes32 messageHash) external returns (uint256 rx, uint256 ry, uint256 z);
@@ -331,11 +328,6 @@ contract CharterFullStackTest is Test {
         fingerprint = vm.load(address(adjudicator), bytes32(uint256(base) + 2));
     }
 
-    function _patchFingerprint(bytes32 channelId, bytes32 newFingerprint) internal {
-        bytes32 base = keccak256(abi.encode(channelId, STATUS_OF_SLOT));
-        vm.store(address(adjudicator), bytes32(uint256(base) + 2), newFingerprint);
-    }
-
     // ---- Step A: shield ------------------------------------------------------------------------
 
     function _shield(bytes32 npk, uint120 value) internal returns (bytes32 commitment, uint120 baseValue) {
@@ -381,6 +373,8 @@ contract CharterFullStackTest is Test {
         bytes32 aliceNpk = bytes32(uint256(uint160(alice)));
         bytes32 adjNpk = bytes32(uint256(uint160(address(adjudicator))));
 
+        assertEq(usdc.balanceOf(address(adjudicator)), 0, 'AdjudicatorSol never holds raw ERC-20, before anything happens');
+
         // ---- Step A: Shield ----------------------------------------------------------------
         uint120 shieldValue = 1_000_000;
         (bytes32 shieldedCommitment, uint120 baseValue) = _shield(aliceNpk, shieldValue);
@@ -401,32 +395,15 @@ contract CharterFullStackTest is Test {
         adjudicator.depositFromNote(channelId, 0, depositTxs);
 
         assertEq(adjudicator.heldValue(address(usdc), channelId), baseValue, 'channel holds the deposited value as a note');
-        // Empirically verified real behavior (see file doc comment): depositFromNote's own
-        // unshield-to-self step moves `baseValue` of real USDC to AdjudicatorSol -- NOT zero.
         assertEq(
             usdc.balanceOf(address(adjudicator)),
-            baseValue,
-            'AdjudicatorSol receives the unshielded value directly (payoutUnshield targets it)'
+            0,
+            'depositFromNote (unshield = none) never moves raw ERC-20 out of PoolSol'
         );
+        assertEq(usdc.balanceOf(address(pool)), shieldValue, 'depositFromNote never drains PoolSol either');
         bytes32 newCommitment = depositTx.commitments[0];
 
-        // ---- Step C: Dual EOA + FROST-only conclude ------------------------------------------
-        AdjudicatorSol.VariablePart memory vp =
-            AdjudicatorSol.VariablePart({outcome: '', appData: '', turnNum: 1, isFinal: true});
-        bytes32 stateHash = _stateHash(channelId, vp);
-
-        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
-        sigs[0] = _aliceSig(stateHash);
-        sigs[1] = _hubSig(HUB_SCALAR, stateHash);
-
-        vm.expectEmit(true, false, false, true, address(adjudicator));
-        emit AdjudicatorSol.Concluded(channelId, block.timestamp);
-        adjudicator.conclude(fp, vp, sigs);
-
-        (, uint256 finalizesAt, ) = _statusOf(channelId);
-        assertEq(finalizesAt, block.timestamp, 'conclude finalizes immediately for a final state');
-
-        // ---- Step D: transfer (real Groth16 OWNED proof, shape (1,1)) + exit unshield --------
+        // ---- Step C: Dual EOA + FROST-only conclude, with an HONEST outcome fingerprint -----
         AdjudicatorSol.Allocation[] memory allocations = new AdjudicatorSol.Allocation[](1);
         allocations[0] = AdjudicatorSol.Allocation({
             destination: aliceNpk,
@@ -440,11 +417,28 @@ contract CharterFullStackTest is Test {
             allocations: allocations
         });
         bytes32 outcomeHash = keccak256(abi.encode(exit));
-        // Bridges the documented bytes-of-bytes vs bytes-of-struct encoding gap (file doc
-        // comment): conclude() already set a real finalizesAt/turnNumRecord above; this patches
-        // ONLY the fingerprint word to the value transfer() needs for the SAME stateHash.
-        _patchFingerprint(channelId, _fingerprint(stateHash, outcomeHash));
+        // outcomeDigest(vp) == keccak256(vp.outcome) (armada-laconic-mono @ 512ab7b70d's fix): a
+        // `VariablePart.outcome` of `abi.encode(exit)` makes conclude()'s own fingerprint land on
+        // EXACTLY the pair transfer() recomputes for this SAME `exit` -- no `vm.store` needed.
+        AdjudicatorSol.VariablePart memory vp =
+            AdjudicatorSol.VariablePart({outcome: abi.encode(exit), appData: '', turnNum: 1, isFinal: true});
+        bytes32 stateHash = _stateHash(channelId, vp);
+        assertEq(outcomeHash, keccak256(vp.outcome), 'vp.outcome = abi.encode(exit) reproduces the exit outcome hash');
 
+        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
+        sigs[0] = _aliceSig(stateHash);
+        sigs[1] = _hubSig(HUB_SCALAR, stateHash);
+
+        vm.expectEmit(true, false, false, true, address(adjudicator));
+        emit AdjudicatorSol.Concluded(channelId, block.timestamp);
+        adjudicator.conclude(fp, vp, sigs);
+
+        (, uint256 finalizesAt, bytes32 fingerprint) = _statusOf(channelId);
+        assertEq(finalizesAt, block.timestamp, 'conclude finalizes immediately for a final state');
+        assertEq(fingerprint, _fingerprint(stateHash, outcomeHash), 'conclude derives the SAME fingerprint transfer() needs, organically');
+        assertEq(usdc.balanceOf(address(adjudicator)), 0, 'conclude never touches raw ERC-20');
+
+        // ---- Step D: transfer (real Groth16 OWNED proof, shape (1,1)) + exit unshield --------
         AdjudicatorSol.CommitmentPreimage memory alicePayout = _preimage(aliceNpk, address(usdc), baseValue);
         bytes32 alicePayoutCommitment = _commitmentOf(alicePayout);
 
@@ -456,21 +450,20 @@ contract CharterFullStackTest is Test {
 
         adjudicator.transfer(address(usdc), channelId, outcomeHash, stateHash, exit, transferTxs);
         assertEq(adjudicator.heldValue(address(usdc), channelId), 0, 'holdings clear on a full-remainder exit');
-
-        // Fund the pool's own USDC reserve for Alice's exit (file doc comment: depositFromNote's
-        // unshield-to-self already drained this amount OUT of the pool; AdjudicatorSol has no
-        // function to move it back, so the hub's own liquidity funds the exit -- the same `deal`
-        // cheatcode test/PoolSol.t.sol's own real-unshield test uses to fund its payout target).
-        deal(address(usdc), address(pool), baseValue);
+        assertEq(usdc.balanceOf(address(adjudicator)), 0, 'transfer (unshield = none, OWNED mint) never moves raw ERC-20');
 
         AdjudicatorSol.Transaction memory unshieldTx = _buildUnshieldTx(alicePayoutCommitment, alicePayout);
         _executeUnshield(unshieldTx);
 
         assertEq(usdc.balanceOf(alice), uint256(baseValue), 'Alice receives the full value directly from PoolSol');
-        assertEq(usdc.balanceOf(address(pool)), 0, 'the pool pays out at fee = 0 on this unshield');
+        assertEq(
+            usdc.balanceOf(address(pool)),
+            shieldValue - baseValue,
+            'the pool pays out Alice''s unshield at fee = 0, retaining only its earlier shield fee'
+        );
+        assertEq(usdc.balanceOf(address(adjudicator)), 0, 'AdjudicatorSol never holds raw ERC-20, after Alice''s own unshield');
 
         // ---- Step E (part 1): replaying the SAME nullifier must revert ----------------------
-        deal(address(usdc), address(pool), baseValue);
         PoolSol.Transaction[] memory replay = _asPoolTxBatch(unshieldTx);
         vm.prank(alice);
         vm.expectRevert(PoolSol.nullifierSpent.selector);
@@ -487,6 +480,20 @@ contract CharterFullStackTest is Test {
         txs[0] = depositTx;
 
         vm.expectRevert(AdjudicatorSol.poolCallFailed.selector);
+        adjudicator.depositFromNote(channelId, 0, txs);
+    }
+
+    // ---- Step E (part 2b): depositFromNote rejects UnshieldType.normal ----------------------
+
+    function test_depositFromNote_rejectsUnshieldNormal() public {
+        bytes32 adjNpk = bytes32(uint256(uint160(address(adjudicator))));
+        bytes32 channelId = keccak256('charter-full-stack-unshield-normal-channel');
+        AdjudicatorSol.Transaction memory depositTx = _buildDepositTx(channelId, adjNpk, 500_000, false);
+        depositTx.boundParams.unshield = AdjudicatorSol.UnshieldType.normal;
+        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
+        txs[0] = depositTx;
+
+        vm.expectRevert(AdjudicatorSol.mustNotUnshield.selector);
         adjudicator.depositFromNote(channelId, 0, txs);
     }
 
@@ -509,11 +516,13 @@ contract CharterFullStackTest is Test {
 
     // ---- Transaction builders -----------------------------------------------------------------
 
-    /// @dev Step B's Transaction: shape (nullifiers=0, commitments=1). With `expectedHeld=0` the
-    /// "new adjudicator note" (value = held + noteValue = noteValue) and the unshield-preimage
-    /// hash the pool's own `validateUnshield` checks are numerically the SAME preimage, so one
-    /// commitment slot (index 0, `commitmentCiphertext` left empty so it is never merkle-inserted)
-    /// serves both purposes -- confirmed by direct execution while writing this file.
+    /// @dev Step B's Transaction: shape (nullifiers=0, commitments=1). `unshield = none`
+    /// (armada-laconic-mono @ 512ab7b70d's fix) so `PoolSol.transact`'s own `validateUnshield`/
+    /// `payoutUnshield` are no-ops and ZERO raw ERC-20 moves; the deposit target is declared
+    /// directly as `boundParams.publicOutputs[0]` (with `expectedHeld=0` this is the deposit's
+    /// own total post-deposit value, `noteValue`), the one commitment slot `recordTransactOutputs`
+    /// Poseidon-matches against `commitments[0]` (`commitmentCiphertext` left empty so it is
+    /// never merkle-inserted).
     function _buildDepositTx(bytes32 channelId, bytes32 adjNpk, uint120 noteValue, bool tamper)
         internal
         view
@@ -528,7 +537,7 @@ contract CharterFullStackTest is Test {
         txn.commitments[0] = commitment;
         txn.boundParams.treeNumber = 0;
         txn.boundParams.minGasPrice = 0;
-        txn.boundParams.unshield = AdjudicatorSol.UnshieldType.normal;
+        txn.boundParams.unshield = AdjudicatorSol.UnshieldType.none;
         txn.boundParams.chainID = 31337;
         txn.boundParams.adaptContract = address(adjudicator);
         txn.boundParams.adaptParams = adjudicator.depositBinding(channelId, 0);
@@ -536,7 +545,6 @@ contract CharterFullStackTest is Test {
         txn.boundParams.ownerField = bytes32(0);
         txn.boundParams.publicOutputs = new AdjudicatorSol.CommitmentPreimage[](1);
         txn.boundParams.publicOutputs[0] = preimage;
-        txn.unshieldPreimage = preimage;
 
         uint256[] memory inputs = new uint256[](3);
         inputs[0] = uint256(txn.merkleRoot);

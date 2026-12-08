@@ -9,7 +9,7 @@ import {PoolSol} from 'env/armada-sol/PoolSol.sol';
 
 /**
  * @notice Full-stack integration test for the REAL Charter-emitted, note-native
- * `AdjudicatorSol.sol` (env/armada-sol/AdjudicatorSol.sol, armada-laconic-mono @ d10e063492 --
+ * `AdjudicatorSol.sol` (env/armada-sol/AdjudicatorSol.sol, armada-laconic-mono @ 512ab7b70d --
  * env/armada-sol/adjudicator-sol-provenance.json), deployed live alongside the REAL Charter
  * `HubCustodianSol.sol` (a genuine 2-of-3 FROST group), the real `FROSTExternal`, and the
  * vendored Charter `PoolSol.sol` -- ZERO delegate ECDSA keys, ZERO `ChannelAuth` stub. A 2-party
@@ -244,14 +244,11 @@ contract AdjudicatorSolTest is Test {
 
     // ---- transfer guards ---------------------------------------------------------------------
     //
-    // transfer()'s own `outcomeMismatch` check (`keccak256(abi.encode(exit)) == outcomeHash`) and
-    // its `fingerprintMismatch` check both constrain the SAME `(stateHash, outcomeHash)` pair
-    // against `statusOf[channelId].fingerprint`. Driving that pair honestly through `conclude`
-    // would require a `VariablePart.outcome` whose OWN `abi.encode` reproduces `abi.encode(exit)`
-    // byte-for-byte (a `bytes`-of-`bytes` vs. a `bytes`-of-`struct` ABI encoding -- not something
-    // this scope defines a convention for). These tests instead write `statusOf` directly via
-    // `vm.store` to isolate transfer()'s own guards from the separately, genuinely tested
-    // challenge/checkpoint/conclude lifecycle above.
+    // Each guard below is isolated by driving a REAL `conclude()` call with `vp.outcome =
+    // abi.encode(exit)`: `outcomeDigest` now hashes `keccak256(vp.outcome)` directly (the
+    // armada-laconic-mono @ 512ab7b70d fix), so `keccak256(vp.outcome) == keccak256(abi.encode(
+    // exit))` byte-for-byte and `conclude()`'s own `fingerprintOf(stateHash, outcomeHash)`
+    // organically matches what `transfer()` recomputes for the SAME `exit` -- zero `vm.store`.
 
     function test_transfer_rejectsPreFinalization() public {
         bytes32 channelId = keccak256('never-finalized-channel');
@@ -261,11 +258,16 @@ contract AdjudicatorSolTest is Test {
     }
 
     function test_transfer_rejectsWrongFingerprint() public {
-        bytes32 channelId = keccak256('wrong-fingerprint-channel');
+        AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
+        bytes32 channelId = _channelId(fp);
         AdjudicatorSol.SingleAssetExit memory exit = _emptyExit(usdc);
         bytes32 outcomeHash = keccak256(abi.encode(exit));
-        bytes32 realStateHash = keccak256('the-real-signed-state');
-        _setStatus(address(adjudicator), channelId, 0, block.timestamp, _fingerprint(realStateHash, outcomeHash));
+        AdjudicatorSol.VariablePart memory vp = _variablePart(1, true, abi.encode(exit));
+        bytes32 realStateHash = _stateHash(channelId, vp);
+        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
+        sigs[0] = _aliceSig(realStateHash);
+        sigs[1] = _hubSig(realStateHash);
+        adjudicator.conclude(fp, vp, sigs);
 
         bytes32 wrongStateHash = keccak256('not-the-real-signed-state');
         vm.expectRevert(AdjudicatorSol.fingerprintMismatch.selector);
@@ -273,11 +275,16 @@ contract AdjudicatorSolTest is Test {
     }
 
     function test_transfer_rejectsZeroHoldings() public {
-        bytes32 channelId = keccak256('zero-holdings-channel');
+        AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
+        bytes32 channelId = _channelId(fp);
         AdjudicatorSol.SingleAssetExit memory exit = _emptyExit(usdc);
         bytes32 outcomeHash = keccak256(abi.encode(exit));
-        bytes32 stateHash = keccak256('zero-holdings-state');
-        _setStatus(address(adjudicator), channelId, 0, block.timestamp, _fingerprint(stateHash, outcomeHash));
+        AdjudicatorSol.VariablePart memory vp = _variablePart(1, true, abi.encode(exit));
+        bytes32 stateHash = _stateHash(channelId, vp);
+        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
+        sigs[0] = _aliceSig(stateHash);
+        sigs[1] = _hubSig(stateHash);
+        adjudicator.conclude(fp, vp, sigs);
 
         vm.expectRevert(AdjudicatorSol.noHoldings.selector);
         adjudicator.transfer(usdc, channelId, outcomeHash, stateHash, exit, new AdjudicatorSol.Transaction[](0));
@@ -312,10 +319,10 @@ contract AdjudicatorSolTest is Test {
             bytes32(uint256(uint160(address(mockAdjudicator)))),
             AdjudicatorSol.TokenType.erc20,
             usdc,
-            AdjudicatorSol.UnshieldType.normal,
+            AdjudicatorSol.UnshieldType.none,
             address(mockAdjudicator)
         );
-        depositTx.unshieldPreimage.value = depositValue;
+        depositTx.boundParams.publicOutputs[0].value = depositValue;
         bytes32[] memory commitments = new bytes32[](1);
         commitments[0] = newCommitment;
         depositTx.commitments = commitments;
@@ -337,14 +344,34 @@ contract AdjudicatorSolTest is Test {
             allocations: allocations
         });
         bytes32 outcomeHash = keccak256(abi.encode(exit));
-        bytes32 stateHash = keccak256('over-allocation-state');
-        _setStatus(address(mockAdjudicator), channelId, 0, block.timestamp, _fingerprint(stateHash, outcomeHash));
+        AdjudicatorSol.VariablePart memory vp = _variablePart(1, true, abi.encode(exit));
+        bytes32 stateHash = _stateHash(channelId, vp);
+        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
+        sigs[0] = _aliceSig(stateHash);
+        sigs[1] = _hubSig(stateHash);
+        mockAdjudicator.conclude(fp, vp, sigs);
 
         vm.expectRevert(AdjudicatorSol.overAllocation.selector);
         mockAdjudicator.transfer(usdc, channelId, outcomeHash, stateHash, exit, new AdjudicatorSol.Transaction[](0));
     }
 
     // ---- depositFromNote guards ---------------------------------------------------------------
+
+    function test_depositFromNote_rejectsUnshieldNormal() public {
+        bytes32 channelId = keccak256('deposit-unshield-normal');
+        bytes32 binding = adjudicator.depositBinding(channelId, 0);
+        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
+        txs[0] = _depositTx(
+            binding,
+            bytes32(uint256(uint160(address(adjudicator)))),
+            AdjudicatorSol.TokenType.erc20,
+            usdc,
+            AdjudicatorSol.UnshieldType.normal, // must be `none`
+            address(adjudicator)
+        );
+        vm.expectRevert(AdjudicatorSol.mustNotUnshield.selector);
+        adjudicator.depositFromNote(channelId, 0, txs);
+    }
 
     function test_depositFromNote_rejectsWrongAdaptContract() public {
         bytes32 channelId = keccak256('deposit-wrong-adapt-contract');
@@ -355,7 +382,7 @@ contract AdjudicatorSolTest is Test {
             bytes32(uint256(uint160(address(adjudicator)))),
             AdjudicatorSol.TokenType.erc20,
             usdc,
-            AdjudicatorSol.UnshieldType.normal,
+            AdjudicatorSol.UnshieldType.none,
             address(0xBEEF) // NOT the adjudicator
         );
         vm.expectRevert(AdjudicatorSol.wrongAdaptContract.selector);
@@ -370,7 +397,7 @@ contract AdjudicatorSolTest is Test {
             bytes32(uint256(uint160(address(adjudicator)))),
             AdjudicatorSol.TokenType.erc20,
             usdc,
-            AdjudicatorSol.UnshieldType.normal,
+            AdjudicatorSol.UnshieldType.none,
             address(adjudicator)
         );
         vm.expectRevert(AdjudicatorSol.wrongAdaptParams.selector);
@@ -386,7 +413,7 @@ contract AdjudicatorSolTest is Test {
             bytes32(uint256(uint160(address(adjudicator)))),
             AdjudicatorSol.TokenType.erc20,
             other, // NOT configured
-            AdjudicatorSol.UnshieldType.normal,
+            AdjudicatorSol.UnshieldType.none,
             address(adjudicator)
         );
         vm.expectRevert(AdjudicatorSol.assetNotConfigured.selector);
@@ -403,7 +430,7 @@ contract AdjudicatorSolTest is Test {
             bytes32(uint256(uint160(address(adjudicator)))),
             AdjudicatorSol.TokenType.erc20,
             usdc,
-            AdjudicatorSol.UnshieldType.normal,
+            AdjudicatorSol.UnshieldType.none,
             address(adjudicator)
         );
         vm.expectRevert(AdjudicatorSol.heldMismatch.selector);
@@ -419,26 +446,10 @@ contract AdjudicatorSolTest is Test {
             bytes32(uint256(uint160(address(adjudicator)))),
             AdjudicatorSol.TokenType.erc721,
             usdc,
-            AdjudicatorSol.UnshieldType.normal,
-            address(adjudicator)
-        );
-        vm.expectRevert(AdjudicatorSol.notErc20.selector);
-        adjudicator.depositFromNote(channelId, 0, txs);
-    }
-
-    function test_depositFromNote_rejectsNonNormalUnshield() public {
-        bytes32 channelId = keccak256('deposit-non-normal-unshield');
-        bytes32 binding = adjudicator.depositBinding(channelId, 0);
-        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
-        txs[0] = _depositTx(
-            binding,
-            bytes32(uint256(uint160(address(adjudicator)))),
-            AdjudicatorSol.TokenType.erc20,
-            usdc,
             AdjudicatorSol.UnshieldType.none,
             address(adjudicator)
         );
-        vm.expectRevert(AdjudicatorSol.notAnUnshield.selector);
+        vm.expectRevert(AdjudicatorSol.notErc20.selector);
         adjudicator.depositFromNote(channelId, 0, txs);
     }
 
@@ -499,6 +510,12 @@ contract AdjudicatorSolTest is Test {
         AdjudicatorSol.UnshieldType unshieldType,
         address adaptContract
     ) internal pure returns (AdjudicatorSol.Transaction memory) {
+        AdjudicatorSol.CommitmentPreimage[] memory publicOutputs = new AdjudicatorSol.CommitmentPreimage[](1);
+        publicOutputs[0] = AdjudicatorSol.CommitmentPreimage({
+            npk: npk,
+            token: AdjudicatorSol.TokenData({tokenType: tokenType, tokenAddress: asset, tokenSubID: 0}),
+            value: 0
+        });
         AdjudicatorSol.BoundParams memory bp = AdjudicatorSol.BoundParams({
             treeNumber: 0,
             minGasPrice: 0,
@@ -508,12 +525,7 @@ contract AdjudicatorSolTest is Test {
             adaptParams: adaptParams,
             commitmentCiphertext: new AdjudicatorSol.CommitmentCiphertext[](0),
             ownerField: bytes32(0),
-            publicOutputs: new AdjudicatorSol.CommitmentPreimage[](0)
-        });
-        AdjudicatorSol.CommitmentPreimage memory unshieldPreimage = AdjudicatorSol.CommitmentPreimage({
-            npk: npk,
-            token: AdjudicatorSol.TokenData({tokenType: tokenType, tokenAddress: asset, tokenSubID: 0}),
-            value: 0
+            publicOutputs: publicOutputs
         });
         return
             AdjudicatorSol.Transaction({
@@ -526,7 +538,11 @@ contract AdjudicatorSolTest is Test {
                 nullifiers: new bytes32[](0),
                 commitments: new bytes32[](0),
                 boundParams: bp,
-                unshieldPreimage: unshieldPreimage
+                unshieldPreimage: AdjudicatorSol.CommitmentPreimage({
+                    npk: bytes32(0),
+                    token: AdjudicatorSol.TokenData({tokenType: AdjudicatorSol.TokenType.erc20, tokenAddress: address(0), tokenSubID: 0}),
+                    value: 0
+                })
             });
     }
 
@@ -540,11 +556,6 @@ contract AdjudicatorSolTest is Test {
         return keccak256(abi.encode(channelId, vp.appData, vp.outcome, vp.turnNum, vp.isFinal));
     }
 
-    /// @dev Mirrors AdjudicatorSol's own (internal) `fingerprintOf`.
-    function _fingerprint(bytes32 stateHash, bytes32 outcomeHash) internal pure returns (bytes32) {
-        return keccak256(abi.encode(stateHash, outcomeHash));
-    }
-
     function _statusOf(address at, bytes32 channelId)
         internal
         view
@@ -554,19 +565,6 @@ contract AdjudicatorSolTest is Test {
         turnNumRecord = uint256(vm.load(at, base));
         finalizesAt = uint256(vm.load(at, bytes32(uint256(base) + 1)));
         fingerprint = vm.load(at, bytes32(uint256(base) + 2));
-    }
-
-    function _setStatus(
-        address at,
-        bytes32 channelId,
-        uint256 turnNumRecord,
-        uint256 finalizesAt,
-        bytes32 fingerprint
-    ) internal {
-        bytes32 base = keccak256(abi.encode(channelId, STATUS_OF_SLOT));
-        vm.store(at, base, bytes32(turnNumRecord));
-        vm.store(at, bytes32(uint256(base) + 1), bytes32(finalizesAt));
-        vm.store(at, bytes32(uint256(base) + 2), fingerprint);
     }
 
     function _aliceSig(bytes32 digest) internal view returns (AdjudicatorSol.ChannelSignature memory) {

@@ -17,13 +17,14 @@ contract AdjudicatorSol {
     error tooManyParticipants();
     error challengerNotParticipant();
     error notFinalState();
-    error notAnUnshield();
+    error mustNotUnshield();
     error wrongAdaptContract();
     error wrongAdaptParams();
-    error unshieldNotToAdjudicator();
+    error depositNoteNotAdjudicatorOwned();
     error notErc20();
     error assetNotConfigured();
     error heldMismatch();
+    error depositNotPositive();
     error reentered();
     error notSingleTransaction();
     error poolCallFailed();
@@ -186,7 +187,7 @@ contract AdjudicatorSol {
     }
 
     function outcomeDigest(VariablePart memory vp) internal pure returns (bytes32) {
-        bytes32 h = keccak256(abi.encode(vp.outcome));
+        bytes32 h = keccak256(vp.outcome);
         return h;
     }
 
@@ -345,18 +346,23 @@ contract AdjudicatorSol {
         if (!((transactions.length == 1))) revert notSingleTransaction();
         if (!((0 < transactions.length))) revert notSingleTransaction();
         Transaction memory transaction = transactions[0];
-        if (!((transaction.boundParams.unshield == UnshieldType.normal))) revert notAnUnshield();
+        if (!((transaction.boundParams.unshield == UnshieldType.none))) revert mustNotUnshield();
         address me = address(this);
         if (!((transaction.boundParams.adaptContract == me))) revert wrongAdaptContract();
         bytes32 binding = depositBindingOf(channelId, expectedHeld);
         if (!((transaction.boundParams.adaptParams == binding))) revert wrongAdaptParams();
-        if (!((transaction.unshieldPreimage.npk == bytes32(uint256(uint160(me)))))) revert unshieldNotToAdjudicator();
-        if (!((transaction.unshieldPreimage.token.tokenType == TokenType.erc20))) revert notErc20();
-        address asset = transaction.unshieldPreimage.token.tokenAddress;
+        if (!((0 < transaction.boundParams.publicOutputs.length))) revert noOutput();
+        if (!((0 < transaction.boundParams.publicOutputs.length))) revert noOutput();
+        CommitmentPreimage memory depositNote = transaction.boundParams.publicOutputs[0];
+        if (!((depositNote.npk == bytes32(uint256(uint160(me)))))) revert depositNoteNotAdjudicatorOwned();
+        if (!((depositNote.token.tokenType == TokenType.erc20))) revert notErc20();
+        address asset = depositNote.token.tokenAddress;
         bool configured = isAssetOf(asset);
         if (!(configured)) revert assetNotConfigured();
         uint256 held = heldValueOf(asset, channelId);
         if (!((held == expectedHeld))) revert heldMismatch();
+        uint256 depositAmount = depositNote.value;
+        if (!((held < depositAmount))) revert depositNotPositive();
         uint256 lock = holdingsLock[channelId];
         if (!((lock == 0))) revert reentered();
         holdingsLock[channelId] = 1;
@@ -369,15 +375,11 @@ contract AdjudicatorSol {
         if (!((preimage.npk == bytes32(uint256(uint160(me)))))) revert collateralNotAdjudicatorOwned();
         if (!((preimage.token.tokenType == TokenType.erc20))) revert collateralNotErc20();
         if (!((preimage.token.tokenAddress == asset))) revert collateralWrongAsset();
-        uint256 noteValue = transaction.unshieldPreimage.value;
-        uint256 amount = 0;
-        unchecked { amount = (held + noteValue); }
-        if (!((amount >= held))) revert arithmetic();
         uint256 preimageValue = preimage.value;
-        if (!((preimageValue == amount))) revert collateralValueMismatch();
+        if (!((preimageValue == depositAmount))) revert collateralValueMismatch();
         holdings[asset][channelId] = newCommitment;
         holdingsLock[channelId] = 0;
-        emit Deposited(channelId, asset, amount);
+        emit Deposited(channelId, asset, depositAmount);
     }
 
     function transfer(address asset, bytes32 channelId, bytes32 outcomeHash, bytes32 stateHash, SingleAssetExit memory exit, Transaction[] memory spendTx) external {
