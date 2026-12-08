@@ -3,23 +3,34 @@
 
 /**
  * PoolSol scenarios (armada-laconic `labbook/2026-11-24-pool-for-nitro.md` §7, items P1, P2;
- * Charter cutover prep, operator ruling 2026-12-07 era). The manifest's `armadaSol` entry
- * (env/reconciler/modules/armada_sol.py) names the pool. The constructor sets the initial fee
- * ratio and the empty-tree root (P1), so `shield` needs no prior `setFeeRatio` call.
+ * Wave 3 Charter cutover). The manifest's `armadaSol` entry (env/reconciler/modules/armada_sol.py)
+ * names BOTH the real, vendored `PoolSol.sol` (armada-sol @ e4d663dcf6, env/armada-sol/
+ * provenance.json) and its split verification-key registry/BN254 checker, the real vendored
+ * `Groth16Verifier.sol` (`manifest.armadaSol.groth16Verifier`, env/armada-sol/groth16-verifier-
+ * provenance.json) -- PoolSol reaches it only through plain external calls at real 4-byte
+ * selectors (`isSealed`, `verify`, `verifyOwned`), zero router/fallback tag dispatch, zero
+ * `PayoutHelper`. The constructor sets the initial fee ratio and the empty-tree root (P1), so
+ * `shield` needs no prior `setFeeRatio` call; it DOES need the verifier already sealed, which
+ * `armada_sol.py`'s own `apply()` does as part of the deploy this script runs after.
  *
- * `poolInterface()` declares Charter's real ABI: `shield(ShieldRequest[], address)`
- * (IArmadaPool.shield's exact selector, src/armada/IArmadaPool.sol) and the `Shield`/`Transact`/
- * `Nullified`/`Unshield`/`TransactOwned` events Armada's own pool modules already emit
- * (lib/armada-poc/contracts/privacy-pool/interfaces/{IShieldModule,ITransactModule}.sol) --
- * the ABI Charter's PoolSol is being vendored to match, so this file scans PoolSol itself once
- * that lands (`env/armada-sol/PoolSol.sol` is still the pre-Charter, simplified-ABI contract
- * today: no `ShieldRequest`, a single `Shielded(bytes32,uint256)` event, no `merkleRoot()`
- * getter -- every call in this file that targets the real ABI will revert or fail to decode
- * against it, exactly as `test_charter_sources_not_yet_vendored`-style gating expects
- * elsewhere in this cutover prep; this script activates with the vendored swap, not before).
+ * `poolInterface()` declares the REAL ABI both contracts are vendored with: `shield(ShieldRequest[],
+ * address)` (IArmadaPool.shield's exact selector, src/armada/IArmadaPool.sol, independently
+ * confirmed against `forge inspect env/armada-sol/PoolSol.sol:PoolSol methods` while writing this
+ * revision: `cd6a3d7f`) and the real `Shield`/`Transact`/`Nullified`/`Unshield`/`TransactOwned`
+ * events Armada's own pool modules already emit (lib/armada-poc/contracts/privacy-pool/
+ * interfaces/{IShieldModule,ITransactModule}.sol), also independently confirmed topic-for-topic
+ * against `forge inspect ... events`. `FEE_RATIO_SLOT = 23` is PoolSol's OWN storage slot for its
+ * `feeRatio` struct -- unaffected by the Groth16Verifier split (verification keys and the sealed
+ * flag moved OUT of PoolSol entirely, onto the separate verifier contract; nothing before
+ * `feeRatio` in PoolSol's own declaration order changed) -- independently re-verified against
+ * `forge inspect env/armada-sol/PoolSol.sol:PoolSol storageLayout` while writing this revision,
+ * not a stale holdover from the pre-split layout.
  *
  * The scenarios run in this order:
  *
+ *   0. Groth16Verifier.isSealed(): the manifest's `groth16Verifier` address must read `true` --
+ *      the real gate `shield`/`transact`/`transactOwned` all reach through a plain `staticcall`
+ *      to this exact function (PoolSol's `sealedQuery`), never a storage read on PoolSol itself.
  *   1. setFeeRatio(1, 200) from the fee admin: the `FeeRatioSet` event, and storage slot 23
  *      (`feeRatio`, solc's layout) holds the two halves.
  *   2. shield three notes of 10 USDC each in one batched `shield(ShieldRequest[], address)` call:
@@ -27,8 +38,7 @@
  *      event's `commitments[i]` (the plaintext preimage: npk, token, value after the shield fee)
  *      hashes with Poseidon(npk, token, value) to the leaf each independent depth-16 tree
  *      (circomlibjs, Railgun's zero value, P2) expects. After the batch, `pool.merkleRoot()` (a
- *      direct view call -- no storage-layout guess against a contract not yet vendored) must
- *      equal that independently computed root.
+ *      real view call) must equal that independently computed root.
  *   3. transact: a real Groth16 proof of a private transfer, made by Armada's SDK, shielded into
  *      and scanned directly from PoolSol itself (not a separate Armada pool): the engine loads
  *      PoolSol as its network (`loadNetworkIntoEngine(chain, poolSol, ...)`), shields the
@@ -36,12 +46,15 @@
  *      and the SDK's own scan picks up PoolSol's `Shield`/`Nullified`/`Transact` logs to build a
  *      proof whose Merkle root is PoolSol's own current root. The SDK encodes Railgun's
  *      `transact` (selector d8ae136a); this script adds `ownerField = 0` and
- *      `publicOutputs = []` to make PoolSol's `transact` (407ae1b2). Both pools hash only the
+ *      `publicOutputs = []` to make PoolSol's `transact` (407ae1b2), which PoolSol then verifies
+ *      through `Groth16Verifier.verify` (never an in-pool registry). Both pools hash only the
  *      seven core bound parameters into the proof, so the proof stays valid, and -- because the
  *      root now really is PoolSol's -- the call is expected to succeed (no revert).
  *   4. transactOwned: the same transaction under selector 4b5d810b. Its `ownerField` is zero, not
- *      the caller, so the expected revert is `ownerMismatch`. The circuit release has no owned
- *      circuit, so no owned proof exists; the verdict is FAIL.
+ *      the caller, so the expected revert is `ownerMismatch` -- checked before PoolSol ever
+ *      reaches `Groth16Verifier.verifyOwned`. The circuit release has no owned circuit either way
+ *      (armada_sol.py's own `apply()` registers no `registerOwnedKey` shape), so the verdict is
+ *      FAIL regardless.
  *
  * Each verdict line is `VERDICT <function> PASS|FAIL <detail>`. The script exits non-zero when any
  * verdict is FAIL.
@@ -238,6 +251,7 @@ async function waitForBalance(
 async function main() {
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf-8"));
   const poolSol: string = manifest.armadaSol.pool;
+  const groth16Verifier: string = manifest.armadaSol.groth16Verifier;
   const usdcAddress: string = manifest.armada.usdc;
   const iface = poolInterface(fs.readFileSync(SOURCE_PATH, "utf-8"));
   for (const [fn, selector] of [
@@ -261,6 +275,26 @@ async function main() {
   const pool = new ethers.Contract(poolSol, iface, ethers.provider);
   const usdc = await ethers.getContractAt("MockUSDCV2", usdcAddress);
   const verdicts: Verdict[] = [];
+
+  // 0. Groth16Verifier.isSealed(): the real split-verifier gate shield/transact/transactOwned
+  // all reach through a plain staticcall, never a storage read on PoolSol itself (module
+  // comment). A direct `isSealed()` call is the independent oracle this scenario checks.
+  {
+    const verifierIface = new ethers.Interface([
+      "function isSealed() view returns (bool)",
+    ]);
+    const verifier = new ethers.Contract(
+      groth16Verifier,
+      verifierIface,
+      ethers.provider,
+    );
+    const sealed: boolean = await verifier.isSealed();
+    verdicts.push({
+      fn: "isSealed",
+      pass: sealed,
+      detail: `Groth16Verifier ${groth16Verifier} isSealed() = ${sealed}`,
+    });
+  }
 
   // 1. setFeeRatio
   {
@@ -303,7 +337,11 @@ async function main() {
       ),
     );
     const shieldRequests = npks.map((npk) => [
-      [ethers.toBeHex(npk, 32), [TOKEN_TYPE_ERC20, usdcAddress, 0n], SHIELD_AMOUNT],
+      [
+        ethers.toBeHex(npk, 32),
+        [TOKEN_TYPE_ERC20, usdcAddress, 0n],
+        SHIELD_AMOUNT,
+      ],
       [[ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash], ethers.ZeroHash],
     ]);
 
@@ -315,9 +353,10 @@ async function main() {
         .approve(poolSol, SHIELD_AMOUNT * BigInt(SHIELD_NOTE_COUNT))
     ).wait();
     const receipt = await (
-      await pool
-        .connect(payer)
-        .getFunction("shield")(shieldRequests, ethers.ZeroAddress)
+      await pool.connect(payer).getFunction("shield")(
+        shieldRequests,
+        ethers.ZeroAddress,
+      )
     ).wait();
     const events = receipt!.logs
       .filter(
@@ -390,7 +429,10 @@ async function main() {
   );
   await (await usdc.connect(payer).approve(poolSol, SHIELD_AMOUNT)).wait();
   await (
-    await pool.connect(payer).getFunction("shield")([shieldRequest], ethers.ZeroAddress)
+    await pool.connect(payer).getFunction("shield")(
+      [shieldRequest],
+      ethers.ZeroAddress,
+    )
   ).wait();
   await waitForBalance(
     walletA.id,
