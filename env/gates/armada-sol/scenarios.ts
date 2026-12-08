@@ -41,8 +41,10 @@
  *      real view call) must equal that independently computed root.
  *   3. transact: a real Groth16 proof of a private transfer, made by Armada's SDK, shielded into
  *      and scanned directly from PoolSol itself (not a separate Armada pool): the engine loads
- *      PoolSol as its network (`loadNetworkIntoEngine(chain, poolSol, ...)`), shields the
- *      transfer's input note into PoolSol through the same real `shield` call scenario 2 uses,
+ *      PoolSol as its network (`engine.loadNetwork(chain, poolSol, ...)`, called directly rather
+ *      than through armada-poc's loadNetworkIntoEngine wrapper -- see the call site comment),
+ *      shields the transfer's input note into PoolSol through the same real `shield` call
+ *      scenario 2 uses,
  *      and the SDK's own scan picks up PoolSol's `Shield`/`Nullified`/`Transact` logs to build a
  *      proof whose Merkle root is PoolSol's own current root. The SDK encodes Railgun's
  *      `transact` (selector d8ae136a); this script adds `ownerField = 0` and
@@ -80,7 +82,8 @@ import {
   generateShieldPrivateKey,
 } from "../../lib/sdk/shield";
 import {
-  loadNetworkIntoEngine,
+  createProvider,
+  createPollingProvider,
   scanWalletBalances,
 } from "../../lib/sdk/network";
 import {
@@ -93,6 +96,7 @@ import {
   POI,
   POINodeInterface,
   RailgunWallet,
+  TXIDVersion,
 } from "@railgun-community/engine";
 import { ChainType, Chain } from "@railgun-community/shared-models";
 
@@ -401,20 +405,45 @@ async function main() {
   }
 
   // 3 and 4. a real proof from Armada's SDK, shielded into and scanned directly from PoolSol
-  // itself (see the module comment).
+  // itself (see the module comment). Charter's split-verifier PoolSol (env/armada-sol/PoolSol.sol)
+  // declares no shieldFee()/unshieldFee() view functions -- Railgun's fee registry moved out of
+  // the pool entirely in the split (module comment, "zero router/fallback tag dispatch, zero
+  // PayoutHelper"); armada-poc's loadNetworkIntoEngine wrapper (lib/sdk/network.ts) always reads
+  // both via RailgunVersionedSmartContracts.fees() after loading the network, purely to log them
+  // -- this scenario never reads loadNetworkIntoEngine's own return value -- so against PoolSol
+  // that unconditional read reverts (no data, selector 0x01c37790) before the engine ever gets to
+  // scan a single block. engine.loadNetwork itself (the real network registration + merkle sync
+  // this scenario actually needs) is called directly here instead of through that wrapper.
   clearDatabase();
   await initializeEngine("armadasol");
   const chain: Chain = getChainById(31337) ?? {
     type: ChainType.EVM,
     id: 31337,
   };
-  await loadNetworkIntoEngine(
-    chain,
-    poolSol,
-    ethers.ZeroAddress,
-    getRpcUrl(chain),
-    manifest.armadaSol.deployBlock ?? 0,
-  );
+  {
+    const deploymentBlock = manifest.armadaSol.deployBlock ?? 0;
+    const fallbackProvider = createProvider(getRpcUrl(chain), chain.id);
+    const pollingProvider = await createPollingProvider(
+      fallbackProvider,
+      chain.id,
+    );
+    await getEngine().loadNetwork(
+      chain,
+      poolSol,
+      ethers.ZeroAddress,
+      ethers.ZeroAddress,
+      ethers.ZeroAddress,
+      ethers.ZeroAddress,
+      fallbackProvider,
+      pollingProvider,
+      {
+        [TXIDVersion.V2_PoseidonMerkle]: deploymentBlock,
+        [TXIDVersion.V3_PoseidonMerkle]: deploymentBlock,
+      },
+      undefined,
+      false,
+    );
+  }
   await initializeProver();
   const walletA = await createWallet(DEFAULT_ENCRYPTION_KEY);
   const walletB = await createWallet(DEFAULT_ENCRYPTION_KEY);
