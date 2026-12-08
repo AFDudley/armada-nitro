@@ -491,6 +491,12 @@ def _check_code(ctx: Context, sol: dict[str, Any], prov: dict[str, Any]) -> None
     )
 
 
+def _uint(cast_output: str) -> int:
+    # `cast call ...(uintN)` pretty-prints large values as "123 [1.23e5]" (armada_nitro.py's
+    # own groupKeyX()/groupKeyY() check for its custodian hits the exact same output shape).
+    return to_int(cast_output.split()[0])
+
+
 def verify(ctx: Context, action: str) -> None:
     sol = ctx.manifest.get("armadaSol")
     if not sol:
@@ -532,8 +538,8 @@ def verify(ctx: Context, action: str) -> None:
             link_addresses={name: charter["frostExternal"] for name in hub_prov.get("links", {})},
             immutable_values={},
         )
-        group_key_x = ctx.cast("call", charter["hubCustodianSol"], "groupKeyX()(uint256)")
-        group_key_y = ctx.cast("call", charter["hubCustodianSol"], "groupKeyY()(uint256)")
+        group_key_x = _uint(ctx.cast("call", charter["hubCustodianSol"], "groupKeyX()(uint256)"))
+        group_key_y = _uint(ctx.cast("call", charter["hubCustodianSol"], "groupKeyY()(uint256)"))
         if to_int(group_key_x) != to_int(charter["groupKeyX"]) or to_int(group_key_y) != to_int(
             charter["groupKeyY"]
         ):
