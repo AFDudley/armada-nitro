@@ -64,3 +64,43 @@ and a genuine 2-of-3 threshold aggregate from the `tools/frost-fixture` Rust cra
 To take a new version: copy `armada-sol/out/HubCustodianSol.sol` from the monorepo at the new
 commit, and write `hub-custodian-sol-provenance.json` again the same way, re-verifying against
 `armada-sol/ArmadaSol/Bytecode/HubCustodian/Code.lean` at that commit.
+
+# AdjudicatorSol
+
+`AdjudicatorSol.sol` is the note-native Charter channel adjudicator armada-laconic-mono emits from
+its Lean/Charter declaration (`armada-sol/ArmadaSol/AdjudicatorContract.lean`). The file is a copy
+of `armada-sol/out/AdjudicatorSol.sol`; do not edit it here. It mirrors the custody shape of this
+repository's own `src/ArmadaNitroAdjudicator.sol` (ForceMove `challenge`/`checkpoint`/`conclude`,
+note deposit/transfer against the real Armada pool ABI) but authorizes participants exactly as
+`NitroUtils.isAuthorizedBy` does -- an EOA signature recovers directly via `ecrecover`; a contract
+participant (e.g. `HubCustodianSol`) is asked through a gas-bounded `isValidSignature(bytes32,
+bytes)` staticcall (selector `0x1626ba7e`, also the EIP-1271 magic return value) -- so a
+`HubCustodianSol` channel participant authorizes with its real 96-byte FROST signature, with ZERO
+delegate ECDSA keys and no `ChannelAuth` stub. Every call it makes to the pool
+(`transact`/`transactOwned`/`preimageOf`) goes through the real, `solc`-derived selector of the
+Armada pool function it invokes -- it has no imports and declares no external library, so no
+`links` entry in its provenance.
+
+Unlike `HubCustodianSol.sol`, `adjudicator-sol-provenance.json` has no `statement` field: at
+commit `d10e063492`, `armada-sol/ArmadaSol/Bytecode/` has no `Adjudicator/Code.lean` yet -- this
+contract is not Blanc-verified bytecode-exact the way `HubCustodian`/`Pool` are. Its
+`runtimeSha256` is independently reproduced here instead: compiling `out/AdjudicatorSol.sol` with
+the recorded solc profile (0.8.31, viaIR, 200 runs, shanghai) gives a 9028-byte runtime whose only
+non-constant bytes are the four occurrences of the `pool` immutable (offsets recorded under
+`immutables.pool`); zeroing those and hashing reproduces `runtimeSha256` both from the static
+compile and from an actual anvil deploy's `cast code` read-back.
+
+The `armada_sol` reconciler module deploys it (`_deploy_charter_adjudicator`) in the same place and
+under the same gate as `HubCustodianSol` (a target's `charterHubCustodianGroupKeyFile`), against
+the pool `armadaSol` itself deployed and the asset list a target's `charterAdjudicatorAssets`
+names; `verify()` checks `_check_runtime` plus that `pool()` and `isAsset(...)` on the live
+contract match the manifest. `test/AdjudicatorSol.t.sol` is the Foundry integration suite: it
+deploys the real `FROSTExternal`, Charter `HubCustodianSol` (a real 2-of-3 FROST group) and
+Charter `AdjudicatorSol` together, and exercises the view getters, the dual EOA-ECDSA/FROST-EIP-1271
+channel-authorized ForceMove lifecycle (`challenge`/`checkpoint`/`conclude`), and the `transfer`/
+`depositFromNote` guard reverts.
+
+To take a new version: copy `armada-sol/out/AdjudicatorSol.sol` from the monorepo at the new
+commit, and write `adjudicator-sol-provenance.json` again the same way (or, once
+`ArmadaSol/Bytecode/Adjudicator/Code.lean` lands, re-verify against it and add its `statement`).
+

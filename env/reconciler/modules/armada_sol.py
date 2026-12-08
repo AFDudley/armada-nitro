@@ -61,6 +61,15 @@ more changes this module is written ahead of:
   and hub-custodian-sol-provenance.json are the REAL Charter-emitted, Blanc-verified contract
   (armada-laconic-mono @ 41e48d1fc1 -- see env/armada-sol/README.md), and the custodian branch
   below runs for real once a target sets `charterHubCustodianGroupKeyFile`.
+- a Charter AdjudicatorSol is vendored the same way: env/armada-sol/AdjudicatorSol.sol and
+  adjudicator-sol-provenance.json are the REAL Charter-emitted, note-native channel adjudicator
+  (armada-laconic-mono @ d10e063492 -- see env/armada-sol/README.md). It declares no external
+  library (no `links` entry) and its only immutable is the pool address (`immutables.pool`).
+  Unlike HubCustodianSol it has no Blanc bytecode certificate yet (no `statement` field); its
+  provenance's `runtimeSha256` is independently reproduced by compiling with the recorded solc
+  profile. `_deploy_charter_adjudicator()` deploys it directly (no linking) against the pool
+  armadaSol itself deployed/observed and a target's `charterAdjudicatorAssets` list, in the same
+  `charterHubCustodianGroupKeyFile`-gated branch as the custodian above.
 
 The Groth16Verifier.sol half above is still gated on that source file's presence
 (env/armada-sol/Groth16Verifier.sol) -- it is not vendored yet, so PoolSol's constructor keeps
@@ -144,6 +153,13 @@ _HUB_CUSTODIAN_SOL_PROVENANCE = _SOURCE_DIR / "hub-custodian-sol-provenance.json
 _HUB_CUSTODIAN_SOL_CONTRACT_NAME = "HubCustodianSol"
 # FROST-only (operator ruling 2026-12-07): no delegates, no revocationDelay.
 _HUB_CUSTODIAN_SOL_CONSTRUCTOR_SIG = "constructor(uint256,uint256)"
+
+_ADJUDICATOR_SOL_SOURCE = _SOURCE_DIR / "AdjudicatorSol.sol"
+_ADJUDICATOR_SOL_PROVENANCE = _SOURCE_DIR / "adjudicator-sol-provenance.json"
+_ADJUDICATOR_SOL_CONTRACT_NAME = "AdjudicatorSol"
+# (address poolAddr_, address[] memory assets0): no delegate keys, no FROST -- this contract
+# never touches participant authorization types, only the pool it reads notes from.
+_ADJUDICATOR_SOL_CONSTRUCTOR_SIG = "constructor(address,address[])"
 
 
 def _provenance() -> dict[str, Any]:
@@ -358,9 +374,9 @@ def apply(ctx: Context, observed: dict[str, Any] | None) -> tuple[str, int]:
 
     ctx.manifest["armadaSol"] = sol
 
-    # Charter cutover prep: see the module docstring. env/armada-sol/HubCustodianSol.sol is
-    # vendored now, so this branch is live; `charterHubCustodianGroupKeyFile` is not in any
-    # committed target today, so it stays a no-op until a target sets that parameter.
+    # Charter cutover prep: see the module docstring. env/armada-sol/HubCustodianSol.sol and
+    # AdjudicatorSol.sol are vendored now, so both branches are live; `charterHubCustodianGroupKeyFile`
+    # is not in any committed target today, so this stays a no-op until a target sets that parameter.
     charter_action = None
     if _HUB_CUSTODIAN_SOL_SOURCE.exists() and _HUB_CUSTODIAN_SOL_PROVENANCE.exists():
         group_key_file = params.get("charterHubCustodianGroupKeyFile")
@@ -375,6 +391,28 @@ def apply(ctx: Context, observed: dict[str, Any] | None) -> tuple[str, int]:
                 ctx.manifest["charterHubCustodian"] = charter
                 gas_total += charter_gas
                 charter_action = "deployed"
+
+            # Charter cutover prep, continued: once the custodian above exists, the note-native
+            # channel adjudicator deploys against the SAME pool armadaSol itself just
+            # deployed/observed (`pool`, above), configured with the target's asset list. No
+            # library to link (AdjudicatorSol.sol declares none).
+            if _ADJUDICATOR_SOL_SOURCE.exists() and _ADJUDICATOR_SOL_PROVENANCE.exists():
+                adj_prov = _adjudicator_sol_provenance()
+                assets = list(params.get("charterAdjudicatorAssets", []))
+                adj_observed = ctx.manifest.get("charterAdjudicatorSol")
+                if (
+                    adj_observed
+                    and adj_observed.get("monorepoCommit") == adj_prov["monorepoCommit"]
+                    and adj_observed.get("pool") == pool
+                    and adj_observed.get("assets") == assets
+                ):
+                    ctx.manifest["charterAdjudicatorSol"] = dict(adj_observed)
+                else:
+                    adjudicator, adjudicator_gas = _deploy_charter_adjudicator(ctx, pool, assets, adj_prov)
+                    adjudicator["monorepoCommit"] = adj_prov["monorepoCommit"]
+                    ctx.manifest["charterAdjudicatorSol"] = adjudicator
+                    gas_total += adjudicator_gas
+                    charter_action = "deployed"
 
     ctx.manifest.setdefault("gasUsed", {})
     ctx.manifest["gasUsed"]["armada_sol"] = ctx.manifest["gasUsed"].get("armada_sol", 0) + gas_total
@@ -537,12 +575,31 @@ def verify(ctx: Context, action: str) -> None:
         ):
             raise ctx.fail("Charter HubCustodianSol's group key does not match the configured FROST group")
 
+    charter_adjudicator = ctx.manifest.get("charterAdjudicatorSol")
+    if charter_adjudicator:
+        adj_prov = _adjudicator_sol_provenance()
+        _check_runtime(
+            ctx,
+            charter_adjudicator["adjudicatorSol"],
+            adj_prov,
+            link_addresses={},
+            immutable_values={"pool": charter_adjudicator["pool"]},
+        )
+        stored_pool = ctx.cast("call", charter_adjudicator["adjudicatorSol"], "pool()(address)")
+        if stored_pool.lower() != charter_adjudicator["pool"].lower():
+            raise ctx.fail("Charter AdjudicatorSol's pool does not match the configured PoolSol")
+        for asset in charter_adjudicator.get("assets", []):
+            is_asset = ctx.cast("call", charter_adjudicator["adjudicatorSol"], "isAsset(address)(bool)", asset)
+            if is_asset != "true":
+                raise ctx.fail(f"Charter AdjudicatorSol does not recognize configured asset {asset}")
 
-# ---- Charter cutover prep: provenance readers and the HubCustodianSol/FROSTExternal deploy.
-# `_groth16_provenance()`/`_deploy_groth16_verifier()` stay dead code until
+
+# ---- Charter cutover prep: provenance readers and the HubCustodianSol/AdjudicatorSol/FROSTExternal
+# deploys. `_groth16_provenance()`/`_deploy_groth16_verifier()` stay dead code until
 # env/armada-sol/Groth16Verifier.sol is vendored (see the module docstring's last section);
-# `_hub_custodian_sol_provenance()`/`_deploy_charter_hub_custodian()` are real -- HubCustodianSol
-# is vendored -- and run once a target sets `charterHubCustodianGroupKeyFile`.
+# `_hub_custodian_sol_provenance()`/`_deploy_charter_hub_custodian()` and
+# `_adjudicator_sol_provenance()`/`_deploy_charter_adjudicator()` are real -- both HubCustodianSol
+# and AdjudicatorSol are vendored -- and run once a target sets `charterHubCustodianGroupKeyFile`.
 
 
 def _groth16_provenance() -> dict[str, Any]:
@@ -621,3 +678,37 @@ def _deploy_charter_hub_custodian(
         "groupKeyY": group_key_y,
     }
     return charter, gas_total
+
+
+def _adjudicator_sol_provenance() -> dict[str, Any]:
+    prov: dict[str, Any] = json.loads(_ADJUDICATOR_SOL_PROVENANCE.read_text())
+    actual = hashlib.sha256(_ADJUDICATOR_SOL_SOURCE.read_bytes()).hexdigest()
+    if actual != prov["sourceSha256"]:
+        raise CastError(
+            f"{_ADJUDICATOR_SOL_SOURCE} sha256 = {actual}, "
+            f"adjudicator-sol-provenance.json records {prov['sourceSha256']}"
+        )
+    return prov
+
+
+def _deploy_charter_adjudicator(
+    ctx: Context, pool: str, assets: list[str], prov: dict[str, Any]
+) -> tuple[dict[str, Any], int]:
+    """Deploys Charter's note-native AdjudicatorSol against `pool` (armadaSol's own PoolSol),
+    configured with `assets` -- the ERC-20 addresses `isAsset`/`depositFromNote` accept. No
+    libraries to link: AdjudicatorSol.sol declares no external library."""
+    bytecode = _compile_source(_ADJUDICATOR_SOL_SOURCE, _ADJUDICATOR_SOL_CONTRACT_NAME, prov["solc"])
+    code = _link(bytecode, {})
+    assets_arg = "[" + ",".join(assets) + "]"
+    args = ctx._run(["cast", "abi-encode", _ADJUDICATOR_SOL_CONSTRUCTOR_SIG, pool, assets_arg])
+    receipt = ctx.send("--create", "0x" + code + args.removeprefix("0x"))
+    if to_int(receipt["status"]) != 1:
+        raise ctx.fail(f"AdjudicatorSol deploy reverted: tx {receipt['transactionHash']}")
+    gas = to_int(receipt["gasUsed"])
+
+    charter = {
+        "adjudicatorSol": receipt["contractAddress"],
+        "pool": pool,
+        "assets": assets,
+    }
+    return charter, gas

@@ -1,14 +1,18 @@
 """Unit tests for armada_sol's Charter cutover prep (env/reconciler/modules/armada_sol.py's
 module docstring, last section): the generalized compile/link/runtime-check helpers, and the
-new Groth16Verifier / FROSTExternal + HubCustodianSol deploy paths.
+new Groth16Verifier / FROSTExternal + HubCustodianSol/AdjudicatorSol deploy paths.
 
 env/armada-sol/HubCustodianSol.sol is the REAL Charter-emitted, Blanc-verified contract
 (armada-laconic-mono @ 41e48d1fc1); test_hub_custodian_sol_vendored_and_runtime_verifies deploys
 it for real, linked against the real src/FROSTExternal.sol, and checks its provenance against
-live EVM bytecode. env/armada-sol/Groth16Verifier.sol is still not vendored (regression guard:
-test_groth16_source_not_yet_vendored). Every other test here drives the new functions directly
-against a local anvil chain with small synthetic fixtures built in a tmp_path, to prove the
-deploy/link/verify machinery itself is correct independent of any one vendored source.
+live EVM bytecode. env/armada-sol/AdjudicatorSol.sol is the REAL Charter-emitted, note-native
+channel adjudicator (armada-laconic-mono @ d10e063492);
+test_adjudicator_sol_vendored_and_runtime_verifies deploys it for real (no libraries to link) and
+checks its provenance against live EVM bytecode the same way. env/armada-sol/Groth16Verifier.sol
+is still not vendored (regression guard: test_groth16_source_not_yet_vendored). Every other test
+here drives the new functions directly against a local anvil chain with small synthetic fixtures
+built in a tmp_path, to prove the deploy/link/verify machinery itself is correct independent of
+any one vendored source.
 
 Run: `pytest env/reconciler/tests/test_armada_sol_charter.py` (needs anvil, cast, forge and solc
 0.8.x on PATH; `forge build` must have produced out/FROSTExternal.sol/FROST.json first).
@@ -229,6 +233,47 @@ def test_hub_custodian_sol_vendored_and_runtime_verifies(ctx: Context, tmp_path:
             prov,
             link_addresses={"FROST": charter["hubCustodianSol"]},
             immutable_values={},
+        )
+
+
+def test_adjudicator_sol_vendored_and_runtime_verifies(ctx: Context) -> None:
+    """env/armada-sol/AdjudicatorSol.sol is the REAL Charter-emitted, note-native channel
+    adjudicator (armada-laconic-mono @ d10e063492), vendored with its exact provenance
+    (adjudicator-sol-provenance.json). Deploys it directly (no libraries to link, unlike
+    HubCustodianSol/FROSTExternal) against a synthetic pool address and asset list through
+    `_deploy_charter_adjudicator`, then proves `_check_runtime` -- the same check `verify()` runs
+    in production -- passes against the live EVM bytecode."""
+    assert armada_sol._ADJUDICATOR_SOL_SOURCE.exists()
+    assert armada_sol._ADJUDICATOR_SOL_PROVENANCE.exists()
+
+    prov = armada_sol._adjudicator_sol_provenance()
+    pool = _wallet.address(9)
+    usdc = _wallet.address(10)
+    other = _wallet.address(11)
+
+    charter, gas_used = armada_sol._deploy_charter_adjudicator(ctx, pool, [usdc], prov)
+    assert gas_used > 0
+    assert ctx.cast("code", charter["adjudicatorSol"]) != "0x"
+    assert ctx.cast("call", charter["adjudicatorSol"], "pool()(address)").lower() == pool.lower()
+    assert ctx.cast("call", charter["adjudicatorSol"], "isAsset(address)(bool)", usdc) == "true"
+    assert ctx.cast("call", charter["adjudicatorSol"], "isAsset(address)(bool)", other) == "false"
+
+    armada_sol._check_runtime(
+        ctx,
+        charter["adjudicatorSol"],
+        prov,
+        link_addresses={},
+        immutable_values={"pool": pool},
+    )
+
+    # A mismatched immutable (not the real pool this was deployed against) is refused.
+    with pytest.raises(Exception):
+        armada_sol._check_runtime(
+            ctx,
+            charter["adjudicatorSol"],
+            prov,
+            link_addresses={},
+            immutable_values={"pool": usdc},
         )
 
 

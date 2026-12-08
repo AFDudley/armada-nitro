@@ -1,0 +1,21 @@
+{
+  "monorepoCommit": "d10e063492558634f61c39cd6be9e17d0e7dbdd2",
+  "source": "armada-sol/out/AdjudicatorSol.sol",
+  "sourceSha256": "2217e5af59baba5e177f380771db9085b1cbb03ef3872e0c4baac6ab58a3d5bc",
+  "solc": {
+    "version": "0.8.31",
+    "viaIR": true,
+    "optimizerRuns": 200,
+    "evmVersion": "shanghai"
+  },
+  "runtimeSha256": "28ec25087d6be88ab3c3fb4670195425e68dbf027e229415bdb3ff686bdc104b",
+  "runtimeLength": 9028,
+  "immutables": {
+    "pool": [
+      1834,
+      3732,
+      4111,
+      8272
+    ]
+  }
+}

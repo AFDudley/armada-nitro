@@ -51,5 +51,19 @@ libraries = [
 [profile.production]
 libraries = []
 
+# Charter-emitted vendored sources (env/armada-sol/*.sol) are compiled by armada_sol.py with
+# viaIR=true (see each file's own provenance.json `solc` profile) -- the real-world setting their
+# runtimeSha256 is about. AdjudicatorSol.sol's larger function bodies hit solc's "stack too deep"
+# under forge's default (non-IR) codegen; HubCustodianSol.sol/PoolSol.sol compile either way, but
+# routing the whole directory through the SAME via-ir profile keeps one compile setting per
+# vendored source, matching production.
+[[profile.default.additional_compiler_profiles]]
+name = "via-ir"
+via_ir = true
+
+[[profile.default.compilation_restrictions]]
+paths = "env/armada-sol/*"
+via_ir = true
+
 [fmt]
 line_length = 100
