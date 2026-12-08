@@ -3,6 +3,7 @@ pragma solidity 0.8.31;
 
 interface IERC20 {
     function transferFrom(address from, address to, uint256 amount) external returns (bool);
+    function transfer(address to, uint256 amount) external returns (bool);
 }
 
 library PoseidonT3 {
@@ -29,26 +30,50 @@ contract PoolSol {
     error shapeTooLarge();
     error unknownRoot();
     error nullifierSpent();
-    error keyNotSet();
     error proofRejected();
     error ownerMismatch();
     error batchTooLarge();
     error notSealed();
-    error alreadySealed();
-    error keyAlreadySet();
-    error ecAddFailed();
-    error ecMulFailed();
-    error pairingFailed();
-    error pointOutsideField();
-    error pointNotOnCurve();
-    error icLengthMismatch();
-    error inputOutsideField();
-    error tooManyInputs();
-    event Shielded(bytes32 commitment, uint256 amount);
-    event Transacted(bytes32 merkleRoot);
+    error invalidUnshield();
+    error wrongAdaptContract();
+    error wrongChainId();
+    error gasPriceTooLow();
+    error zeroShieldAmount();
+    error transferFailed();
     event FeeRatioSet(uint128 num, uint128 den);
-    enum UnshieldType { none, normal, redirect }
+    event Shield(uint256 treeNumber, uint256 startPosition, CommitmentPreimage[] commitments, ShieldCiphertext[] shieldCiphertext, uint256[] fees);
+    event Transact(uint256 treeNumber, uint256 startPosition, bytes32[] hash, CommitmentCiphertext[] ciphertext);
+    event Nullified(uint16 treeNumber, bytes32[] nullifier);
+    event Unshield(address to, TokenData token, uint256 amount, uint256 fee);
+    event TransactOwned(uint256 treeNumber, uint256 startPosition, bytes32[] hash);
+    event PreimageRecorded(bytes32 commitment);
     enum TokenType { erc20, erc721, erc1155 }
+    enum UnshieldType { none, normal, redirect }
+    struct CommitmentPreimage {
+        bytes32 npk;
+        TokenData token;
+        uint120 value;
+    }
+    struct TokenData {
+        TokenType tokenType;
+        address tokenAddress;
+        uint256 tokenSubID;
+    }
+    struct ShieldCiphertext {
+        bytes32[3] encryptedBundle;
+        bytes32 shieldKey;
+    }
+    struct CommitmentCiphertext {
+        bytes32[4] ciphertext;
+        bytes32 blindedSenderViewingKey;
+        bytes32 blindedReceiverViewingKey;
+        bytes annotationData;
+        bytes memo;
+    }
+    struct LeafPosition {
+        uint256 treeNumber;
+        uint256 startPosition;
+    }
     struct BoundParamsCore {
         uint16 treeNumber;
         uint72 minGasPrice;
@@ -57,13 +82,6 @@ contract PoolSol {
         address adaptContract;
         bytes32 adaptParams;
         CommitmentCiphertext[] commitmentCiphertext;
-    }
-    struct CommitmentCiphertext {
-        bytes32[4] ciphertext;
-        bytes32 blindedSenderViewingKey;
-        bytes32 blindedReceiverViewingKey;
-        bytes annotationData;
-        bytes memo;
     }
     struct BoundParams {
         uint16 treeNumber;
@@ -76,15 +94,18 @@ contract PoolSol {
         bytes32 ownerField;
         CommitmentPreimage[] publicOutputs;
     }
-    struct CommitmentPreimage {
-        bytes32 npk;
-        TokenData token;
-        uint120 value;
+    struct Transaction {
+        SnarkProof proof;
+        bytes32 merkleRoot;
+        bytes32[] nullifiers;
+        bytes32[] commitments;
+        BoundParams boundParams;
+        CommitmentPreimage unshieldPreimage;
     }
-    struct TokenData {
-        TokenType tokenType;
-        address tokenAddress;
-        uint256 tokenSubID;
+    struct SnarkProof {
+        G1Point a;
+        G2Point b;
+        G1Point c;
     }
     struct G1Point {
         uint256 x;
@@ -94,37 +115,14 @@ contract PoolSol {
         uint256[2] x;
         uint256[2] y;
     }
-    struct VerifyingKey {
-        string artifactsIPFSHash;
-        G1Point alpha1;
-        G2Point beta2;
-        G2Point gamma2;
-        G2Point delta2;
-        G1Point[] ic;
-    }
-    struct SnarkProof {
-        G1Point a;
-        G2Point b;
-        G1Point c;
-    }
-    struct Transaction {
-        SnarkProof proof;
-        bytes32 merkleRoot;
-        bytes32[] nullifiers;
-        bytes32[] commitments;
-        BoundParams boundParams;
-        CommitmentPreimage unshieldPreimage;
-    }
     struct FeeRatio {
         uint128 num;
         uint128 den;
     }
-    struct ShapedKey {
-        uint256 nullifiers;
-        uint256 commitments;
-        VerifyingKey key;
+    struct ShieldRequest {
+        CommitmentPreimage preimage;
+        ShieldCiphertext ciphertext;
     }
-    uint256 internal constant PRIME_Q = 21888242871839275222246405745257275088696311157297823662689037894645226208583;
     uint256 internal constant SNARK_SCALAR_FIELD = 21888242871839275222246405745257275088548364400416034343698204186575808495617;
     uint256 internal constant EMPTY_TREE_ROOT = 9493149700940509817378043077993653487291699154667385859234945399563579865744;
     uint256 internal constant ZERO_0 = 2051258411002736885948763699317990061539314419500486054347250703186609807356;
@@ -143,39 +141,38 @@ contract PoolSol {
     uint256 internal constant ZERO_13 = 17708681376628530799996447981717676562184543188562031708516142906406141650368;
     uint256 internal constant ZERO_14 = 3967876508977884960877910167550068853181553556854105674925421366723704424223;
     uint256 internal constant ZERO_15 = 18077967785446169488603147322170139942753858441115263187838141084900323103797;
-    uint256 internal treeNumber;
+    uint256 internal treeNo;
     uint256 internal nextLeafIndex;
     bytes32[16] internal filledSubTrees;
-    bytes32 internal merkleRoot;
+    bytes32 internal rootWord;
     mapping(uint256 => mapping(bytes32 => bool)) internal rootHistory;
     mapping(uint256 => mapping(bytes32 => bool)) internal nullifiers;
-    mapping(bytes32 => CommitmentPreimage) internal preimageOf;
+    mapping(bytes32 => CommitmentPreimage) internal preimages;
     mapping(address => uint256) internal treasuryFees;
     FeeRatio internal feeRatio;
-    mapping(uint256 => mapping(uint256 => VerifyingKey)) internal verificationKeys;
-    mapping(uint256 => mapping(uint256 => VerifyingKey)) internal ownedVerificationKeys;
-    bool internal poolSealed;
     address internal immutable feeAdmin;
     address internal immutable treasury;
+    address internal immutable verifier;
     uint256 internal immutable maxBatch;
 
-    constructor(address feeAdmin_, address treasury_, uint256 maxBatch_, uint128 num, uint128 den) {
+    constructor(address feeAdmin_, address treasury_, address verifier_, uint256 maxBatch_, uint128 num, uint128 den) {
         feeAdmin = feeAdmin_;
         treasury = treasury_;
+        verifier = verifier_;
         maxBatch = maxBatch_;
         checkAndSetFeeRatio(num, den);
-        merkleRoot = bytes32(uint256(EMPTY_TREE_ROOT));
+        rootWord = bytes32(uint256(EMPTY_TREE_ROOT));
         rootHistory[0][bytes32(uint256(EMPTY_TREE_ROOT))] = true;
     }
 
-    function insertLeaf(bytes32 leaf) internal {
+    function insertLeaf(bytes32 leaf) internal returns (LeafPosition memory) {
         uint256 i0 = nextLeafIndex;
         if ((i0 == 65536)) {
-            uint256 tn0 = treeNumber;
+            uint256 tn0 = treeNo;
             uint256 tn1 = 0;
             unchecked { tn1 = (tn0 + 1); }
             if (!((tn1 >= tn0))) revert arithmetic();
-            treeNumber = tn1;
+            treeNo = tn1;
             nextLeafIndex = 0;
         }
         uint256 i = nextLeafIndex;
@@ -337,13 +334,15 @@ contract PoolSol {
         if (!((lvl15 < filledSubTrees.length))) revert arithmetic();
         filledSubTrees[lvl15] = (((idx15 % 2) == 0) ? cur15 : oldFilled15);
         bytes32 cur16 = (((idx15 % 2) == 0) ? leftHash15 : rightHash15);
-        merkleRoot = cur16;
-        uint256 t = treeNumber;
+        rootWord = cur16;
+        uint256 t = treeNo;
         rootHistory[t][cur16] = true;
         uint256 i1 = 0;
         unchecked { i1 = (i + 1); }
         if (!((i1 >= i))) revert arithmetic();
         nextLeafIndex = i1;
+        LeafPosition memory pos = LeafPosition(t, i);
+        return pos;
     }
 
     function boundParamsHash(BoundParams memory bp) internal pure returns (uint256) {
@@ -353,162 +352,196 @@ contract PoolSol {
         return w;
     }
 
-    function ecAdd(G1Point memory p1, G1Point memory p2) internal view returns (G1Point memory) {
-        (bool outOk, bytes memory out) = address(6).staticcall(abi.encode(p1.x, p1.y, p2.x, p2.y));
-        if (!outOk) revert ecAddFailed();
-        G1Point memory r = abi.decode(out, (G1Point));
-        return r;
-    }
-
-    function ecMul(G1Point memory p, uint256 s) internal view returns (G1Point memory) {
-        (bool outOk, bytes memory out) = address(7).staticcall(abi.encode(p.x, p.y, s));
-        if (!outOk) revert ecMulFailed();
-        G1Point memory r = abi.decode(out, (G1Point));
-        return r;
-    }
-
-    function negate(G1Point memory p) internal pure returns (G1Point memory) {
-        bool isZero = ((p.x == 0) && (p.y == 0));
-        if (!((isZero || ((p.x < PRIME_Q) && (p.y < PRIME_Q))))) revert pointOutsideField();
-        uint256 ySquared = mulmod(p.y, p.y, PRIME_Q);
-        uint256 xSquared = mulmod(p.x, p.x, PRIME_Q);
-        uint256 xCubed = mulmod(xSquared, p.x, PRIME_Q);
-        uint256 xCubedPlusB = addmod(xCubed, 3, PRIME_Q);
-        if (!((isZero || (ySquared == xCubedPlusB)))) revert pointNotOnCurve();
-        if (!((p.y <= PRIME_Q))) revert arithmetic();
-        uint256 qMinusY = 0;
-        unchecked { qMinusY = (PRIME_Q - p.y); }
-        uint256 negY = (qMinusY % PRIME_Q);
-        G1Point memory r = G1Point(p.x, negY);
-        return r;
-    }
-
-    function pairing4(G1Point memory a1, G2Point memory a2, G1Point memory b1, G2Point memory b2, G1Point memory c1, G2Point memory c2, G1Point memory d1, G2Point memory d2) internal view returns (bool) {
-        (bool outOk, bytes memory out) = address(8).staticcall(abi.encode(a1.x, a1.y, a2.x[0], a2.x[1], a2.y[0], a2.y[1], b1.x, b1.y, b2.x[0], b2.x[1], b2.y[0], b2.y[1], c1.x, c1.y, c2.x[0], c2.x[1], c2.y[0], c2.y[1], d1.x, d1.y, d2.x[0], d2.x[1], d2.y[0], d2.y[1]));
-        if (!outOk) revert pairingFailed();
-        uint256 r = abi.decode(out, (uint256));
-        return (r != 0);
-    }
-
-    function snarkVerify(VerifyingKey memory vk, SnarkProof memory proof, uint256[] memory inputs) internal view returns (bool) {
-        if (!((vk.ic.length == (inputs.length + 1)))) revert icLengthMismatch();
-        if (!((0 < vk.ic.length))) revert icLengthMismatch();
-        G1Point memory ic0 = vk.ic[0];
-        G1Point memory vkX = ic0;
-        if (!((inputs.length <= 64))) revert tooManyInputs();
-        for (uint256 inputIndex = 0; inputIndex < inputs.length; ++inputIndex) {
-            uint256 input = inputs[inputIndex];
-            if (!((input < SNARK_SCALAR_FIELD))) revert inputOutsideField();
-            if (!(((inputIndex + 1) < vk.ic.length))) revert icLengthMismatch();
-            G1Point memory icNext = vk.ic[(inputIndex + 1)];
-            G1Point memory term = ecMul(icNext, input);
-            G1Point memory next = ecAdd(vkX, term);
-            vkX = next;
-        }
-        G1Point memory negA = negate(proof.a);
-        bool ok = pairing4(negA, proof.b, vk.alpha1, vk.beta2, vkX, vk.gamma2, proof.c, vk.delta2);
-        return ok;
-    }
-
-    function checkCommon(Transaction memory txn) internal view {
+    function checkCommon(Transaction memory txn) internal {
         uint256 tn = txn.boundParams.treeNumber;
         bool known = rootHistory[tn][txn.merkleRoot];
         if (!(known)) revert unknownRoot();
+        address sender = msg.sender;
+        if (!(((txn.boundParams.adaptContract == address(0)) || (txn.boundParams.adaptContract == sender)))) revert wrongAdaptContract();
+        uint256 chain = block.chainid;
+        uint256 txChain = txn.boundParams.chainID;
+        if (!((txChain == chain))) revert wrongChainId();
+        uint256 gp = tx.gasprice;
+        uint256 minGp = txn.boundParams.minGasPrice;
+        if (!((minGp <= gp))) revert gasPriceTooLow();
         if (!((txn.nullifiers.length <= 16))) revert shapeTooLarge();
         for (uint256 nIndex = 0; nIndex < txn.nullifiers.length; ++nIndex) {
             bytes32 n = txn.nullifiers[nIndex];
             bool spent = nullifiers[tn][n];
             if (!(!(spent))) revert nullifierSpent();
+            nullifiers[tn][n] = true;
         }
+        emit Nullified(txn.boundParams.treeNumber, txn.nullifiers);
+    }
+
+    function sealedQuery() internal view returns (bool) {
+        (bool outOk, bytes memory out) = verifier.staticcall(abi.encodeWithSelector(bytes4(0x631f9852)));
+        if (!outOk) revert notSealed();
+        bool r = abi.decode(out, (bool));
+        return r;
     }
 
     function verifyPlain(Transaction memory txn) internal view {
-        VerifyingKey memory vk = verificationKeys[txn.nullifiers.length][txn.commitments.length];
-        if (!((vk.alpha1.x != 0))) revert keyNotSet();
         uint256 bph = boundParamsHash(txn.boundParams);
-        uint256[] memory inputs = new uint256[](((2 + txn.nullifiers.length) + txn.commitments.length));
-        inputs[0] = uint256(txn.merkleRoot);
-        inputs[1] = uint256(bph);
-        for (uint256 inputsIndex0 = 0; inputsIndex0 < txn.nullifiers.length; ++inputsIndex0) {
-            inputs[(2 + inputsIndex0)] = uint256(txn.nullifiers[inputsIndex0]);
-        }
-        for (uint256 inputsIndex1 = 0; inputsIndex1 < txn.commitments.length; ++inputsIndex1) {
-            inputs[((2 + txn.nullifiers.length) + inputsIndex1)] = uint256(txn.commitments[inputsIndex1]);
-        }
-        bool ok = snarkVerify(vk, txn.proof, inputs);
+        (bool outOk, bytes memory out) = verifier.staticcall(abi.encodeWithSelector(bytes4(0x960fd2f7), txn.proof.a.x, txn.proof.a.y, txn.proof.b.x[0], txn.proof.b.x[1], txn.proof.b.y[0], txn.proof.b.y[1], txn.proof.c.x, txn.proof.c.y, txn.merkleRoot, bph, txn.nullifiers, txn.commitments));
+        if (!outOk) revert proofRejected();
+        bool ok = abi.decode(out, (bool));
         if (!(ok)) revert proofRejected();
     }
 
     function verifyOwned(Transaction memory txn) internal view {
-        VerifyingKey memory vk = ownedVerificationKeys[txn.nullifiers.length][txn.commitments.length];
-        if (!((vk.alpha1.x != 0))) revert keyNotSet();
         uint256 bph = boundParamsHash(txn.boundParams);
-        uint256[] memory inputs = new uint256[](((3 + txn.nullifiers.length) + txn.commitments.length));
-        inputs[0] = uint256(txn.merkleRoot);
-        inputs[1] = uint256(bph);
-        for (uint256 inputsIndex0 = 0; inputsIndex0 < txn.nullifiers.length; ++inputsIndex0) {
-            inputs[(2 + inputsIndex0)] = uint256(txn.nullifiers[inputsIndex0]);
-        }
-        for (uint256 inputsIndex1 = 0; inputsIndex1 < txn.commitments.length; ++inputsIndex1) {
-            inputs[((2 + txn.nullifiers.length) + inputsIndex1)] = uint256(txn.commitments[inputsIndex1]);
-        }
-        inputs[(((2 + txn.nullifiers.length) + txn.commitments.length) + 0)] = uint256(txn.boundParams.ownerField);
-        bool ok = snarkVerify(vk, txn.proof, inputs);
+        (bool outOk, bytes memory out) = verifier.staticcall(abi.encodeWithSelector(bytes4(0x249d1628), txn.proof.a.x, txn.proof.a.y, txn.proof.b.x[0], txn.proof.b.x[1], txn.proof.b.y[0], txn.proof.b.y[1], txn.proof.c.x, txn.proof.c.y, txn.merkleRoot, bph, txn.nullifiers, txn.commitments, txn.boundParams.ownerField));
+        if (!outOk) revert proofRejected();
+        bool ok = abi.decode(out, (bool));
         if (!(ok)) revert proofRejected();
     }
 
-    function applyTransaction(Transaction memory txn) internal {
-        uint256 tn = txn.boundParams.treeNumber;
-        if (!((txn.nullifiers.length <= 16))) revert shapeTooLarge();
-        for (uint256 nIndex = 0; nIndex < txn.nullifiers.length; ++nIndex) {
-            bytes32 n = txn.nullifiers[nIndex];
-            nullifiers[tn][n] = true;
-        }
-        if (!((txn.commitments.length <= 16))) revert shapeTooLarge();
-        for (uint256 cIndex = 0; cIndex < txn.commitments.length; ++cIndex) {
-            bytes32 c = txn.commitments[cIndex];
-            insertLeaf(c);
-        }
-        emit Transacted(txn.merkleRoot);
+    function hashPreimage(CommitmentPreimage memory p) internal pure returns (bytes32) {
+        if (!((p.token.tokenType == TokenType.erc20))) revert invalidUnshield();
+        bytes32 h = PoseidonT4.poseidon([p.npk, bytes32(uint256(uint160(p.token.tokenAddress))), bytes32(uint256(p.value))]);
+        return h;
     }
 
-    function shield(address token, uint256 amount, bytes32 npk) external {
-        bool isSealed = poolSealed;
+    function recordTransactOutputs(Transaction memory txn) internal {
+        if ((0 < txn.boundParams.publicOutputs.length)) {
+            if (!((txn.boundParams.publicOutputs.length == txn.commitments.length))) revert invalidUnshield();
+            if (!((txn.boundParams.publicOutputs.length <= 16))) revert shapeTooLarge();
+            for (uint256 outIndex = 0; outIndex < txn.boundParams.publicOutputs.length; ++outIndex) {
+                CommitmentPreimage memory out = txn.boundParams.publicOutputs[outIndex];
+                if (!((uint256(out.npk) == 0))) {
+                    if (!((outIndex < txn.commitments.length))) revert shapeTooLarge();
+                    bytes32 c = txn.commitments[outIndex];
+                    bytes32 h = hashPreimage(out);
+                    if (!((h == c))) revert invalidUnshield();
+                    preimages[c] = out;
+                    emit PreimageRecorded(c);
+                }
+            }
+        }
+    }
+
+    function recordOwnedOutputs(Transaction memory txn) internal {
+        if (!((0 < txn.boundParams.publicOutputs.length))) revert invalidUnshield();
+        if (!((txn.boundParams.publicOutputs.length == txn.commitments.length))) revert invalidUnshield();
+        if (!((txn.boundParams.publicOutputs.length <= 16))) revert shapeTooLarge();
+        for (uint256 outIndex = 0; outIndex < txn.boundParams.publicOutputs.length; ++outIndex) {
+            CommitmentPreimage memory out = txn.boundParams.publicOutputs[outIndex];
+            if (!(!((uint256(out.npk) == 0)))) revert invalidUnshield();
+            if (!((outIndex < txn.commitments.length))) revert shapeTooLarge();
+            bytes32 c = txn.commitments[outIndex];
+            bytes32 h = hashPreimage(out);
+            if (!((h == c))) revert invalidUnshield();
+            preimages[c] = out;
+            emit PreimageRecorded(c);
+        }
+    }
+
+    function validateUnshield(Transaction memory txn) internal pure {
+        if (!((txn.boundParams.unshield == UnshieldType.none))) {
+            if (!((txn.unshieldPreimage.token.tokenType == TokenType.erc20))) revert invalidUnshield();
+            if (!((0 < txn.unshieldPreimage.value))) revert invalidUnshield();
+            bytes32 h = hashPreimage(txn.unshieldPreimage);
+            if (!((txn.boundParams.commitmentCiphertext.length < txn.commitments.length))) revert shapeTooLarge();
+            bytes32 c = txn.commitments[txn.boundParams.commitmentCiphertext.length];
+            if (!((h == c))) revert invalidUnshield();
+        }
+    }
+
+    function payoutUnshield(Transaction memory txn) internal {
+        if (!((txn.boundParams.unshield == UnshieldType.none))) {
+            address token = txn.unshieldPreimage.token.tokenAddress;
+            address recipient = address(uint160(uint256(txn.unshieldPreimage.npk)));
+            uint256 payoutAmount = txn.unshieldPreimage.value;
+            uint256 noFee = 0;
+            if (!IERC20(token).transfer(recipient, payoutAmount)) revert transferFailed();
+            emit Unshield(recipient, txn.unshieldPreimage.token, payoutAmount, noFee);
+        }
+    }
+
+    function insertCommitments(Transaction memory txn) internal returns (LeafPosition memory) {
+        LeafPosition memory zeroPos = LeafPosition(0, 0);
+        LeafPosition memory pos = zeroPos;
+        if (!((txn.boundParams.commitmentCiphertext.length <= 16))) revert shapeTooLarge();
+        for (uint256 ccIndex = 0; ccIndex < txn.boundParams.commitmentCiphertext.length; ++ccIndex) {
+            CommitmentCiphertext memory cc = txn.boundParams.commitmentCiphertext[ccIndex];
+            cc;
+            if (!((ccIndex < txn.commitments.length))) revert shapeTooLarge();
+            bytes32 c = txn.commitments[ccIndex];
+            LeafPosition memory r = insertLeaf(c);
+            LeafPosition memory next = ((ccIndex == 0) ? r : pos);
+            pos = next;
+        }
+        return pos;
+    }
+
+    function applyTransaction(Transaction memory txn) internal {
+        LeafPosition memory pos = insertCommitments(txn);
+        payoutUnshield(txn);
+        emit Transact(pos.treeNumber, pos.startPosition, txn.commitments, txn.boundParams.commitmentCiphertext);
+    }
+
+    function applyOwnedTransaction(Transaction memory txn) internal {
+        LeafPosition memory pos = insertCommitments(txn);
+        emit TransactOwned(pos.treeNumber, pos.startPosition, txn.commitments);
+    }
+
+    function shield(ShieldRequest[] memory requests, address integrator) external {
+        integrator;
+        bool isSealed = sealedQuery();
         if (!(isSealed)) revert notSealed();
         address sender = msg.sender;
         address me = address(this);
         FeeRatio memory ratio = feeRatio;
         uint256 num = ratio.num;
         uint256 den = ratio.den;
-        if (!(((amount == 0) || (num <= (type(uint256).max / amount))))) revert arithmetic();
-        uint256 gross = 0;
-        unchecked { gross = (amount * num); }
-        if (!((den != 0))) revert invalidFeeRatio();
-        uint256 fee = (gross / den);
-        if (!((fee <= amount))) revert arithmetic();
-        uint256 base = 0;
-        unchecked { base = (amount - fee); }
-        if (!((base <= 1329227995784915872903807060280344575))) revert valueTooLarge();
-        uint120 value = uint120(base);
-        uint256 fees = treasuryFees[token];
-        uint256 fees1 = 0;
-        unchecked { fees1 = (fees + fee); }
-        if (!((fees1 >= fees))) revert arithmetic();
-        if (!IERC20(token).transferFrom(sender, me, amount)) revert tokenRejected();
-        bytes32 commitment = PoseidonT4.poseidon([npk, bytes32(uint256(uint160(token))), bytes32(uint256(value))]);
-        insertLeaf(commitment);
-        treasuryFees[token] = fees1;
-        emit Shielded(commitment, amount);
+        if (!((requests.length <= maxBatch))) revert batchTooLarge();
+        for (uint256 reqIndex = 0; reqIndex < requests.length; ++reqIndex) {
+            ShieldRequest memory req = requests[reqIndex];
+            if (!((0 < req.preimage.value))) revert zeroShieldAmount();
+            address token = req.preimage.token.tokenAddress;
+            uint256 amount = req.preimage.value;
+            if (!(((amount == 0) || (num <= (type(uint256).max / amount))))) revert arithmetic();
+            uint256 gross = 0;
+            unchecked { gross = (amount * num); }
+            if (!((den != 0))) revert invalidFeeRatio();
+            uint256 fee = (gross / den);
+            if (!((fee <= amount))) revert arithmetic();
+            uint256 base = 0;
+            unchecked { base = (amount - fee); }
+            if (!((base <= 1329227995784915872903807060280344575))) revert valueTooLarge();
+            uint120 value = uint120(base);
+            uint256 fees = treasuryFees[token];
+            uint256 fees1 = 0;
+            unchecked { fees1 = (fees + fee); }
+            if (!((fees1 >= fees))) revert arithmetic();
+            if (!IERC20(token).transferFrom(sender, me, amount)) revert tokenRejected();
+            CommitmentPreimage memory preimage = CommitmentPreimage(req.preimage.npk, req.preimage.token, value);
+            bytes32 commitment = hashPreimage(preimage);
+            LeafPosition memory pos = insertLeaf(commitment);
+            treasuryFees[token] = fees1;
+            preimages[commitment] = preimage;
+            CommitmentPreimage[] memory cs = new CommitmentPreimage[](1);
+            cs[0] = preimage;
+            ShieldCiphertext[] memory scs = new ShieldCiphertext[](1);
+            scs[0] = req.ciphertext;
+            uint256[] memory fs = new uint256[](1);
+            fs[0] = fee;
+            emit Shield(pos.treeNumber, pos.startPosition, cs, scs, fs);
+            emit PreimageRecorded(commitment);
+        }
     }
 
     function transact(Transaction[] memory batch) external {
-        bool isSealed = poolSealed;
+        bool isSealed = sealedQuery();
         if (!(isSealed)) revert notSealed();
         if (!((batch.length <= maxBatch))) revert batchTooLarge();
         for (uint256 txnIndex = 0; txnIndex < batch.length; ++txnIndex) {
             Transaction memory txn = batch[txnIndex];
             if (!((uint256(txn.boundParams.ownerField) == 0))) revert ownerMismatch();
             checkCommon(txn);
+            validateUnshield(txn);
+            recordTransactOutputs(txn);
             verifyPlain(txn);
         }
         if (!((batch.length <= maxBatch))) revert batchTooLarge();
@@ -519,20 +552,22 @@ contract PoolSol {
     }
 
     function transactOwned(Transaction[] memory batch) external {
-        bool isSealed = poolSealed;
+        bool isSealed = sealedQuery();
         if (!(isSealed)) revert notSealed();
         address sender = msg.sender;
         if (!((batch.length <= maxBatch))) revert batchTooLarge();
         for (uint256 txnIndex = 0; txnIndex < batch.length; ++txnIndex) {
             Transaction memory txn = batch[txnIndex];
             if (!((txn.boundParams.ownerField == bytes32(uint256(uint160(sender)))))) revert ownerMismatch();
+            if (!((txn.boundParams.unshield == UnshieldType.none))) revert invalidUnshield();
             checkCommon(txn);
+            recordOwnedOutputs(txn);
             verifyOwned(txn);
         }
         if (!((batch.length <= maxBatch))) revert batchTooLarge();
         for (uint256 txnIndex = 0; txnIndex < batch.length; ++txnIndex) {
             Transaction memory txn = batch[txnIndex];
-            applyTransaction(txn);
+            applyOwnedTransaction(txn);
         }
     }
 
@@ -558,31 +593,18 @@ contract PoolSol {
         emit FeeRatioSet(num, den);
     }
 
-    function registerKey(ShapedKey memory k) external {
-        address sender = msg.sender;
-        if (!((sender == feeAdmin))) revert notFeeAdmin();
-        bool isSealed = poolSealed;
-        if (!(!(isSealed))) revert alreadySealed();
-        VerifyingKey memory existing = verificationKeys[k.nullifiers][k.commitments];
-        if (!((existing.alpha1.x == 0))) revert keyAlreadySet();
-        verificationKeys[k.nullifiers][k.commitments] = k.key;
+    function merkleRoot() external view returns (bytes32) {
+        bytes32 r = rootWord;
+        return r;
     }
 
-    function registerOwnedKey(ShapedKey memory k) external {
-        address sender = msg.sender;
-        if (!((sender == feeAdmin))) revert notFeeAdmin();
-        bool isSealed = poolSealed;
-        if (!(!(isSealed))) revert alreadySealed();
-        VerifyingKey memory existing = ownedVerificationKeys[k.nullifiers][k.commitments];
-        if (!((existing.alpha1.x == 0))) revert keyAlreadySet();
-        ownedVerificationKeys[k.nullifiers][k.commitments] = k.key;
+    function treeNumber() external view returns (uint256) {
+        uint256 r = treeNo;
+        return r;
     }
 
-    function seal() external {
-        address sender = msg.sender;
-        if (!((sender == feeAdmin))) revert notFeeAdmin();
-        bool isSealed = poolSealed;
-        if (!(!(isSealed))) revert alreadySealed();
-        poolSealed = true;
+    function preimageOf(bytes32 commitment) external view returns (CommitmentPreimage memory) {
+        CommitmentPreimage memory p = preimages[commitment];
+        return p;
     }
 }

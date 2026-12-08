@@ -1,7 +1,7 @@
 {
-  "monorepoCommit": "8d136e7090d5657e44ec54a0f5d41290e8de900c",
+  "monorepoCommit": "e4d663dcf6d85e5bf69b03a11398e20391439aab",
   "source": "armada-sol/out/PoolSol.sol",
-  "sourceSha256": "a6de486eef71f41fe43c74f35210e205173861f6e036e95743ec86f665ec26ef",
+  "sourceSha256": "79dc02c9233997facd14e6e1747c39ca60c9fa96015b6279fb3e3b4ad4a15367",
   "solc": {
     "version": "0.8.31",
     "viaIR": true,
@@ -9,27 +9,30 @@
     "evmVersion": "osaka"
   },
   "statement": "armada-sol/ArmadaSol/Bytecode/Pool/Code.lean",
-  "runtimeSha256": "251743e0f3acaf7fd75bb3e1c7c5a5cbcd5111bd63dc7e380a0886163946d020",
-  "runtimeLength": 15319,
+  "runtimeSha256": "7c6e503ae6f6a06ef9bf510f47ea62bb4cefc0ff8cc0fc188ce5724a9559634d",
+  "runtimeLength": 14353,
   "links": {
     "PoseidonT3": [
-      8423
+      8737
     ],
     "PoseidonT4": [
-      408
+      8527
     ]
   },
   "immutables": {
     "feeAdmin": [
-      868,
-      1126,
-      2341,
-      5125
+      1837
     ],
     "treasury": [],
+    "verifier": [
+      3101,
+      4413,
+      7848
+    ],
     "maxBatch": [
-      3489,
-      4373
+      293,
+      2391,
+      4372
     ]
   }
 }

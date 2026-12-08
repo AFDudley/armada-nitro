@@ -34,6 +34,12 @@ libraries = [
     "lib/armada-poc/contracts/privacy-pool/types/PoseidonLibs.sol:PoseidonT3:0x00000000000000000000000000000000000e0503",
     "lib/armada-poc/contracts/privacy-pool/types/PoseidonLibs.sol:PoseidonT4:0x00000000000000000000000000000000000E0504",
     "env/armada-sol/HubCustodianSol.sol:FROST:0x0000000000000000000000000000000000f2057E",
+    # env/armada-sol/PoolSol.sol declares its OWN PoseidonT3/PoseidonT4 (armada-charter emits a
+    # flattened, self-contained file -- a different source path than Armada's own PoseidonLibs.sol,
+    # so solc links it separately). Same real circomlib bytecode, fixed at different addresses so
+    # tests that etch both pools' libraries in the same run never collide.
+    "env/armada-sol/PoolSol.sol:PoseidonT3:0x0000000000000000000000000000000000e01503",
+    "env/armada-sol/PoolSol.sol:PoseidonT4:0x0000000000000000000000000000000000e01504",
 ]
 
 # arn-831: the production fixturenet deploy (env/reconciler/modules/armada_nitro.py,
@@ -51,12 +57,15 @@ libraries = [
 [profile.production]
 libraries = []
 
-# Charter-emitted vendored sources (env/armada-sol/*.sol) are compiled by armada_sol.py with
-# viaIR=true (see each file's own provenance.json `solc` profile) -- the real-world setting their
-# runtimeSha256 is about. AdjudicatorSol.sol's larger function bodies hit solc's "stack too deep"
-# under forge's default (non-IR) codegen; HubCustodianSol.sol/PoolSol.sol compile either way, but
-# routing the whole directory through the SAME via-ir profile keeps one compile setting per
-# vendored source, matching production.
+# armada-charter emits PoolSol.sol/Groth16Verifier.sol/HubCustodianSol.sol/AdjudicatorSol.sol
+# pre-compiled under solc 0.8.31, via IR, optimizer 200 runs, EVM version osaka
+# (env/armada-sol/*-provenance.json) -- the same profile this repo's default already uses,
+# except via_ir, which `forge test`'s legacy codegen can't compile this whole vendored directory
+# under (Groth16Verifier's pairing4/snarkVerify locals overflow the legacy pipeline's stack, and
+# AdjudicatorSol.sol's larger function bodies hit solc's "stack too deep" the same way;
+# HubCustodianSol.sol/PoolSol.sol compile either way). This restriction compiles just the
+# vendored directory (and anything importing it, e.g. test/PoolSol.t.sol) via IR, matching the
+# exact provenance profile; every other contract keeps the default (non-IR) pipeline.
 [[profile.default.additional_compiler_profiles]]
 name = "via-ir"
 via_ir = true

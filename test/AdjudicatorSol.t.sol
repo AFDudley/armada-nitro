@@ -3,6 +3,7 @@ pragma solidity 0.8.31;
 
 import {Test, Vm} from 'forge-std/Test.sol';
 import {AdjudicatorSol} from 'env/armada-sol/AdjudicatorSol.sol';
+import {Groth16Verifier} from 'env/armada-sol/Groth16Verifier.sol';
 import {HubCustodianSol} from 'env/armada-sol/HubCustodianSol.sol';
 import {PoolSol} from 'env/armada-sol/PoolSol.sol';
 
@@ -33,13 +34,10 @@ interface IFrostOffchainSigner {
  * `preimageOf`), typed directly against AdjudicatorSol's own nested structs so the selectors solc
  * computes for these functions match AdjudicatorSol's hardcoded ones exactly (0x407ae1b2,
  * 0x4b5d810b, 0xaea84375). Needed ONLY for the one test that drives a genuine deposit then an
- * over-allocation transfer: the REAL vendored env/armada-sol/PoolSol.sol (the monorepo commit
- * armada_sol.py's plain PoolSol deploy currently vendors) predates AdjudicatorSol's expectation
- * of a PUBLIC `preimageOf(bytes32)` getter -- its own `preimageOf` is an internal mapping, so no
- * such selector exists in its real bytecode (confirmed against
- * armada-laconic-mono's feat-poolsol-real PoolSol.sol, which adds that getter). `transact`/
- * `transactOwned` already match by field-identical struct shape; a REAL pool requires a real
- * Groth16 proof for either, which this test cannot produce, so this stand-in accepts any batch.
+ * over-allocation transfer: a REAL PoolSol requires a real BN254 Groth16 proof verified through
+ * its split Groth16Verifier for either `transact` or `transactOwned` (see
+ * test/CharterFullStack.t.sol, which drives that real path end to end), which this narrower test
+ * does not produce, so this stand-in accepts any batch unconditionally.
  */
 contract DepositTestPool {
     mapping(bytes32 => AdjudicatorSol.CommitmentPreimage) internal preimages;
@@ -76,6 +74,7 @@ contract AdjudicatorSolTest is Test {
 
     IFrostOffchainSigner internal signer;
     HubCustodianSol internal hub;
+    Groth16Verifier internal verifier;
     PoolSol internal pool;
     AdjudicatorSol internal adjudicator;
 
@@ -96,8 +95,9 @@ contract AdjudicatorSolTest is Test {
         hub = new HubCustodianSol(hubWallet.publicKeyX, hubWallet.publicKeyY);
 
         _placePoseidon();
-        pool = new PoolSol(address(this), address(this), 8, 0, 1);
-        pool.seal();
+        verifier = new Groth16Verifier(address(this));
+        pool = new PoolSol(address(this), address(this), address(verifier), 8, 0, 1);
+        verifier.seal();
 
         address[] memory assets = new address[](1);
         assets[0] = usdc;

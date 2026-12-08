@@ -1,29 +1,52 @@
-# PoolSol
+# PoolSol / Groth16Verifier
 
-`PoolSol.sol` is the pool contract that armada-laconic-mono emits from its Lean declaration
-(`armada-sol/ArmadaSol/PoolContract.lean`, through `armada-charter`'s `contract` command). The file
-is a copy of `armada-sol/out/PoolSol.sol`, because the monorepo is private and the image clones
-sources anonymously. Do not edit it here.
+`PoolSol.sol` and `Groth16Verifier.sol` are the pool contract and its verification-key registry /
+BN254 Groth16 checker, both emitted (or, for `Groth16Verifier.sol`, hand-written alongside the
+emitted ones) by armada-laconic-mono's `armada-sol` package
+(`armada-sol/ArmadaSol/PoolContract.lean`, through `armada-charter`'s `contract` command; see
+`Groth16Verifier.sol`'s own doc comment for why it is hand-written, not generated). Both files are
+copies of `armada-sol/out/PoolSol.sol` and `armada-sol/out/Groth16Verifier.sol`, because the
+monorepo is private and the image clones sources anonymously. Do not edit them here.
 
-`provenance.json` records:
+`Groth16Verifier.sol` holds the verifying keys (`registerKey`, `registerOwnedKey`, `seal`,
+`isSealed`) and checks proofs (`verify`, `verifyOwned`) through the real BN254 precompiles; PoolSol
+reaches it only through plain external calls at real 4-byte selectors (`PoolSol`'s
+`sealedQuery`/`verifyPlain`/`verifyOwned`) -- zero router/fallback tag dispatch, zero PayoutHelper.
+PoolSol's constructor takes the fee admin, the treasury, the verifier's address, the maximum batch
+and the initial fee ratio, in that order.
+
+`provenance.json` (PoolSol) and `groth16-verifier-provenance.json` (Groth16Verifier) each record:
 
 - `monorepoCommit`, `source`, `sourceSha256`: the commit and the file that this copy comes from;
-- `solc`: the compiler profile (the image's `solc-pool` stage supplies solc 0.8.31);
-- `statement`, `runtimeSha256`, `runtimeLength`: the Lean file that holds the runtime bytecode the
-  bytecode statements are about, and the SHA-256 of that runtime with zero bytes at the link and
-  immutable offsets;
+- `solc`: the compiler profile (solc 0.8.31, via IR, optimizer 200 runs, EVM version `osaka` --
+  the same profile `armada-sol/scripts/emit_pool_code.py` and this repo's own `foundry.toml` use
+  for these two files; "osaka", not a newer/older EVM version, is the one that reproduces
+  `ArmadaSol/Bytecode/Pool/Code.lean`'s `runtimeHex` byte-for-byte);
+- `runtimeSha256`, `runtimeLength`: the SHA-256 of the runtime with zero bytes at the link and
+  immutable offsets, and its length;
 - `links`, `immutables`: those byte offsets.
 
+PoolSol's provenance additionally records `statement`, the Lean file that holds the runtime
+bytecode those numbers are about (`ArmadaSol/Bytecode/Pool/Code.lean`); Groth16Verifier.sol is
+hand-written, not Lean-generated (its own doc comment: "outside this repo's Lean trust boundary"),
+so it has no such statement -- its provenance is this module's own compile, taken as the record.
+
 The `armada_sol` reconciler module (`env/reconciler/modules/armada_sol.py`) refuses a copy whose
-SHA-256 differs from `sourceSha256`. Its `verify` compares the deployed runtime with
+SHA-256 differs from either `sourceSha256`. Its `verify` compares each deployed runtime with its
 `runtimeSha256`.
 
-To take a new version: copy `armada-sol/out/PoolSol.sol` from the monorepo at the new commit, and
-write `provenance.json` again from `armada-sol/ArmadaSol/Bytecode/Pool/Code.lean` at that commit
-(`runtimeHex`, `linkPoseidonT3`, `linkPoseidonT4`, `imm_feeAdmin`, `imm_treasury`, `imm_maxBatch`).
+To take a new version: copy `armada-sol/out/PoolSol.sol` and `armada-sol/out/Groth16Verifier.sol`
+from the monorepo at the new commit, and write `provenance.json` again from
+`armada-sol/ArmadaSol/Bytecode/Pool/Code.lean` at that commit (`runtimeHex`, `linkPoseidonT3`,
+`linkPoseidonT4`, `imm_feeAdmin`, `imm_treasury`, `imm_verifier`, `imm_maxBatch`); regenerate
+`groth16-verifier-provenance.json` by compiling `Groth16Verifier.sol` under the same profile and
+recording its own runtime hash (no Lean statement to cross-check it against).
 
-`env/gates/armada-sol/scenarios.ts` runs one scenario for each external function of PoolSol on the fixturenet and
-prints one verdict line for each (`stack/compose-jobs/docker-compose-armada-sol-scenario.yml`).
+`env/gates/armada-sol/scenarios.ts` runs one scenario for each external function of the real,
+split-verifier PoolSol on the fixturenet and prints one verdict line for each
+(`stack/compose-jobs/docker-compose-armada-sol-scenario.yml`); it drives `shield(ShieldRequest[],
+address)`, `merkleRoot()`, and the real `Shield`/`Transact`/`Nullified`/`Unshield`/`TransactOwned`
+events against the Groth16Verifier split, not the pre-split embedded registry.
 
 # HubCustodianSol
 
@@ -98,8 +121,18 @@ contract match the manifest. `test/AdjudicatorSol.t.sol` is the Foundry integrat
 deploys the real `FROSTExternal`, Charter `HubCustodianSol` (a real 2-of-3 FROST group) and
 Charter `AdjudicatorSol` together, and exercises the view getters, the dual EOA-ECDSA/FROST-EIP-1271
 channel-authorized ForceMove lifecycle (`challenge`/`checkpoint`/`conclude`), and the `transfer`/
-`depositFromNote` guard reverts.
+`depositFromNote` guard reverts. `test/CharterFullStack.t.sol` goes further: it deploys all three
+real Charter contracts (PoolSol, Groth16Verifier, HubCustodianSol, AdjudicatorSol) together and
+drives the complete note-native lifecycle -- shield, `depositFromNote`, dual EOA/FROST `conclude`,
+`transfer` + unshield -- with real BN254 Groth16 proofs at every pool call.
 
 To take a new version: copy `armada-sol/out/AdjudicatorSol.sol` from the monorepo at the new
 commit, and write `adjudicator-sol-provenance.json` again the same way (or, once
 `ArmadaSol/Bytecode/Adjudicator/Code.lean` lands, re-verify against it and add its `statement`).
+
+`test/PoolSol.t.sol` (this repository's own Foundry suite, not vendored) exercises both contracts
+end to end: sealing, shielding a real ERC-20 through real circomlib Poseidon libraries, every
+`checkCommon`/owner-mismatch revert path, and a real Groth16 proof (an independently-generated toy
+instance, documented in the test file, since armada-circuits' own release artifacts are not
+reachable from this worktree) verified through `PoolSol.transact` -> `Groth16Verifier.verify`,
+including the inline unshield ERC-20 payout.

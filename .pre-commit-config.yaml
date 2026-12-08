@@ -223,6 +223,7 @@ repos:
         additional_dependencies:
           - types-requests
           - types-PyYAML
+          - pytest
         args:
           - --strict
           - --ignore-missing-imports

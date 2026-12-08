@@ -1,0 +1,21 @@
+{
+  "monorepoCommit": "e4d663dcf6d85e5bf69b03a11398e20391439aab",
+  "source": "armada-sol/out/Groth16Verifier.sol",
+  "sourceSha256": "255385550d52163cd55756ea5bf798b6aea509af5e5d9e211096a3b05318f839",
+  "solc": {
+    "version": "0.8.31",
+    "viaIR": true,
+    "optimizerRuns": 200,
+    "evmVersion": "osaka"
+  },
+  "runtimeSha256": "54cdc573d21e33938f1a9fa368ac0125de4e569681bd3dc50dba3941a57412a0",
+  "runtimeLength": 5417,
+  "links": {},
+  "immutables": {
+    "feeAdmin": [
+      108,
+      1446,
+      2285
+    ]
+  }
+}

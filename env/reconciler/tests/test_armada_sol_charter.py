@@ -1,33 +1,35 @@
-"""Unit tests for armada_sol's Charter cutover prep (env/reconciler/modules/armada_sol.py's
-module docstring, last section): the generalized compile/link/runtime-check helpers, and the
-new Groth16Verifier / FROSTExternal + HubCustodianSol/AdjudicatorSol deploy paths.
+"""Unit/integration tests for armada_sol (env/reconciler/modules/armada_sol.py): the generalized
+compile/link/runtime-check helpers, and the real vendored Groth16Verifier.sol + PoolSol.sol deploy,
+seal and shield path, each run against a local anvil chain -- plus the real vendored
+HubCustodianSol.sol and AdjudicatorSol.sol deploy/runtime-check paths.
 
-env/armada-sol/HubCustodianSol.sol is the REAL Charter-emitted, Blanc-verified contract
-(armada-laconic-mono @ 41e48d1fc1); test_hub_custodian_sol_vendored_and_runtime_verifies deploys
-it for real, linked against the real src/FROSTExternal.sol, and checks its provenance against
-live EVM bytecode. env/armada-sol/AdjudicatorSol.sol is the REAL Charter-emitted, note-native
-channel adjudicator (armada-laconic-mono @ d10e063492);
-test_adjudicator_sol_vendored_and_runtime_verifies deploys it for real (no libraries to link) and
-checks its provenance against live EVM bytecode the same way. env/armada-sol/Groth16Verifier.sol
-is still not vendored (regression guard: test_groth16_source_not_yet_vendored). Every other test
-here drives the new functions directly against a local anvil chain with small synthetic fixtures
-built in a tmp_path, to prove the deploy/link/verify machinery itself is correct independent of
-any one vendored source.
+Groth16Verifier.sol and PoolSol.sol (env/armada-sol/) are the REAL Charter sources vendored from
+armada-laconic-mono -- zero PayoutHelper, zero fallback() tag dispatch, real Shield/Transact/
+Nullified/Unshield/TransactOwned/PreimageRecorded events. HubCustodianSol.sol (a real 2-of-3
+FROST-only custodian, Blanc-verified) and AdjudicatorSol.sol (the real note-native channel
+adjudicator) are ALSO vendored now; test_hub_custodian_sol_vendored_and_runtime_verifies and
+test_adjudicator_sol_vendored_and_runtime_verifies deploy each for real and check its provenance
+against live EVM bytecode the same way test_real_groth16_verifier_.../test_real_poolsol_... do for
+the pool half. test_deploy_frost_external_and_charter_hub_custodian keeps driving the
+FROSTExternal/HubCustodianSol deploy path against a small synthetic fixture built in a tmp_path,
+to prove the deploy/link machinery itself independent of the vendored source.
 
 Run: `pytest env/reconciler/tests/test_armada_sol_charter.py` (needs anvil, cast, forge and solc
-0.8.x on PATH; `forge build` must have produced out/FROSTExternal.sol/FROST.json first).
+0.8.x on PATH; `forge build` must have produced out/FROSTExternal.sol/FROST.json and
+out/MockUSDCV2.sol/MockUSDCV2.json first).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Iterator
 
 import pytest
 
@@ -48,60 +50,16 @@ armada_sol._compile_source.__kwdefaults__ = {"solc": Path("solc")}
 
 # anvil's well-known default mnemonic account 0 (also _wallet.MNEMONIC's index 0).
 _DEPLOYER_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80"
+_ZERO_ADDRESS = "0x0000000000000000000000000000000000000000"
+_ZERO_WORD = "0x" + "00" * 32
 
-_GROTH16_SOURCE = """// SPDX-License-Identifier: MIT
-pragma solidity ^0.8.20;
+# Real circomlib Poseidon bytecode (the same fixture test/helpers/ArmadaNotes.sol etches for
+# Armada's own privacy pool) -- PoolSol.sol's `insertLeaf`/`hashPreimage` call the real thing,
+# never the compile-time revert stub its own `library PoseidonT3/PoseidonT4` declare.
+_POSEIDON_BYTECODE_FILE = _REPO_ROOT / "lib" / "armada-poc" / "lib" / "poseidon_bytecode.json"
 
-contract Groth16Verifier {
-    struct G1Point { uint256 x; uint256 y; }
-    struct G2Point { uint256[2] x; uint256[2] y; }
-    struct VerifyingKey {
-        string artifactsIPFSHash;
-        G1Point alpha1;
-        G2Point beta2;
-        G2Point gamma2;
-        G2Point delta2;
-        G1Point[] ic;
-    }
-    struct ShapedKey { uint256 nullifiers; uint256 commitments; VerifyingKey vk; }
-
-    address public immutable feeAdmin;
-    bool internal sealed_;
-    mapping(uint256 => mapping(uint256 => VerifyingKey)) internal keys;
-
-    error OnlyFeeAdmin();
-    error AlreadySealed();
-    error KeyAlreadySet();
-
-    constructor(address feeAdmin_) {
-        feeAdmin = feeAdmin_;
-    }
-
-    modifier onlyFeeAdmin() {
-        if (msg.sender != feeAdmin) revert OnlyFeeAdmin();
-        _;
-    }
-
-    function registerKey(ShapedKey calldata k) external onlyFeeAdmin {
-        if (sealed_) revert AlreadySealed();
-        if (keys[k.nullifiers][k.commitments].alpha1.x != 0) revert KeyAlreadySet();
-        keys[k.nullifiers][k.commitments] = k.vk;
-    }
-
-    function seal() external onlyFeeAdmin {
-        if (sealed_) revert AlreadySealed();
-        sealed_ = true;
-    }
-
-    function isSealed() external view returns (bool) {
-        return sealed_;
-    }
-
-    function getVerificationKey(uint256 n, uint256 m) external view returns (VerifyingKey memory) {
-        return keys[n][m];
-    }
-}
-"""
+# A real, forge-built ERC-20 (lib/armada-poc's CCTP mock) to shield -- not a hand-rolled stub.
+_MOCK_USDC_ARTIFACT = _REPO_ROOT / "out" / "MockUSDCV2.sol" / "MockUSDCV2.json"
 
 _HUB_CUSTODIAN_SOL_SOURCE = """// SPDX-License-Identifier: MIT
 pragma solidity ^0.8.20;
@@ -181,12 +139,39 @@ def ctx(anvil_rpc: str, tmp_path: Path) -> Context:
     )
 
 
-def test_groth16_source_not_yet_vendored() -> None:
-    """Regression guard: Groth16Verifier.sol lands in a later, atomic cutover commit, never
-    introduced by this patch (env/armada-sol/HubCustodianSol.sol -- the other half -- is now the
-    REAL vendored Charter contract; see test_hub_custodian_sol_vendored_and_runtime_verifies)."""
-    assert not armada_sol._GROTH16_SOURCE.exists()
-    assert not armada_sol._GROTH16_PROVENANCE.exists()
+def _deploy_poseidon(ctx: Context, library_name: str) -> str:
+    """Deploys the real circomlib `library_name` ("PoseidonT3" or "PoseidonT4") bytecode fresh
+    and returns its address -- a plain CREATE of the same artifact
+    test/helpers/ArmadaNotes.sol's `placePoseidon` etches."""
+    data = json.loads(_POSEIDON_BYTECODE_FILE.read_text())
+    receipt = ctx.send("--create", data[library_name]["bytecode"])
+    assert receipt["status"] in ("0x1", 1), receipt
+    return str(receipt["contractAddress"])
+
+
+def _deploy_mock_usdc(ctx: Context) -> str:
+    if not _MOCK_USDC_ARTIFACT.exists():
+        pytest.skip(f"{_MOCK_USDC_ARTIFACT} missing; run `forge build` first")
+    artifact = json.loads(_MOCK_USDC_ARTIFACT.read_text())
+    args = ctx._run(["cast", "abi-encode", "constructor(string,string)", "Mock USDC", "USDC"])
+    receipt = ctx.send("--create", artifact["bytecode"]["object"] + args.removeprefix("0x"))
+    assert receipt["status"] in ("0x1", 1), receipt
+    return str(receipt["contractAddress"])
+
+
+def test_all_four_charter_contracts_are_vendored() -> None:
+    """Regression guard: PoolSol.sol, Groth16Verifier.sol, HubCustodianSol.sol and
+    AdjudicatorSol.sol (env/armada-sol/) are ALL real, zero-cheese Charter sources vendored with
+    their own provenance -- the full split-verifier pool plus the FROST-only custodian and the
+    note-native adjudicator, together."""
+    assert armada_sol._SOURCE.exists()
+    assert armada_sol._PROVENANCE.exists()
+    assert armada_sol._GROTH16_SOURCE.exists()
+    assert armada_sol._GROTH16_PROVENANCE.exists()
+    assert armada_sol._HUB_CUSTODIAN_SOL_SOURCE.exists()
+    assert armada_sol._HUB_CUSTODIAN_SOL_PROVENANCE.exists()
+    assert armada_sol._ADJUDICATOR_SOL_SOURCE.exists()
+    assert armada_sol._ADJUDICATOR_SOL_PROVENANCE.exists()
 
 
 def test_hub_custodian_sol_vendored_and_runtime_verifies(ctx: Context, tmp_path: Path) -> None:
@@ -363,63 +348,183 @@ contract Widget {
         )
 
 
-def test_zero_verification_key_encoded_is_offline_and_deterministic(ctx: Context) -> None:
-    """Pure ABI encoding of an all-zero VerifyingKey -- the "not registered yet" sentinel a
-    verifier-only (call-based) idempotency check compares against. The struct has a string and a
-    dynamic array field, so the encoding is head/tail with nonzero offset words even though every
-    leaf value is zero; determinism (not "equals integer zero") is what the check relies on."""
-    first = armada_sol._zero_verification_key_encoded(ctx)
-    second = armada_sol._zero_verification_key_encoded(ctx)
-    assert first == second
-    assert first.startswith("0x")
-
-
-def test_deploy_groth16_verifier_register_and_seal(ctx: Context, tmp_path: Path, monkeypatch: Any) -> None:
-    """Groth16Verifier.sol deployed, a key registered and the pool sealed through direct calls
-    only (registerKey/seal/isSealed/getVerificationKey) -- zero fallback/tag dispatch."""
-    source = tmp_path / "Groth16Verifier.sol"
-    source.write_text(_GROTH16_SOURCE)
-    provenance = tmp_path / "groth16-verifier-provenance.json"
-    sha = hashlib.sha256(source.read_bytes()).hexdigest()
-    provenance.write_text(json.dumps({"sourceSha256": sha, "solc": _SOLC_PROFILE}))
-
-    monkeypatch.setattr(armada_sol, "_GROTH16_SOURCE", source)
-    monkeypatch.setattr(armada_sol, "_GROTH16_PROVENANCE", provenance)
-
+def test_real_groth16_verifier_matches_provenance_registers_seals_and_has_no_fallback(
+    ctx: Context,
+) -> None:
+    """The REAL vendored env/armada-sol/Groth16Verifier.sol: its runtime (with the one
+    `feeAdmin` immutable zeroed) hashes to groth16-verifier-provenance.json's recorded
+    runtimeSha256; registerKey/seal work from the fee admin only; a second registration of the
+    same shape reverts keyAlreadySet(); isSealed() flips false -> true; a post-seal registerKey
+    reverts alreadySealed(); and the contract has ZERO fallback() -- an unrecognized 4-byte
+    selector reverts outright, never a router/tag dispatch to some other function."""
     fee_admin_key = _wallet.private_key(3)
     fee_admin = _wallet.address(3)
+    other_key = _wallet.private_key(4)
+    other_address = _wallet.address(4)
 
     verifier, gas_used = armada_sol._deploy_groth16_verifier(ctx, fee_admin)
     assert gas_used > 0
     assert ctx.cast("code", verifier) != "0x"
 
-    # Nothing registered yet.
+    prov = armada_sol._groth16_provenance()
+    armada_sol._check_runtime(
+        ctx, verifier, prov, link_addresses={}, immutable_values={"feeAdmin": fee_admin}
+    )
+    with pytest.raises(Exception):
+        armada_sol._check_runtime(
+            ctx, verifier, prov, link_addresses={}, immutable_values={"feeAdmin": other_address}
+        )
+
+    # Nothing registered, not sealed yet.
     assert ctx.cast("call", verifier, armada_sol._IS_SEALED_SIG) == "false"
-    zero_vk = armada_sol._zero_verification_key_encoded(ctx)
-    stored = ctx.cast("call", verifier, armada_sol._GET_VERIFICATION_KEY_SIG, "4", "3")
-    assert stored.lower() == zero_vk.lower()
+    assert not armada_sol._key_registered(ctx, verifier, armada_sol._VERIFICATION_KEYS_SLOT, 4, 3)
 
     # Register a (nonzero) key for shape (4, 3) directly on the verifier, as the fee admin.
     vk_value = '(4,3,("ipfs",(1,2),([3,4],[5,6]),([7,8],[9,10]),([11,12],[13,14]),[(15,16)]))'
     receipt = armada_sol._send_as(ctx, fee_admin_key, verifier, armada_sol._REGISTER_KEY_SIG, vk_value)
     assert receipt["status"] in ("0x1", 1), receipt
+    assert armada_sol._key_registered(ctx, verifier, armada_sol._VERIFICATION_KEYS_SLOT, 4, 3)
 
-    stored_after = ctx.cast("call", verifier, armada_sol._GET_VERIFICATION_KEY_SIG, "4", "3")
-    assert stored_after.lower() != zero_vk.lower()
-
-    # A second registration of the same shape is refused (keyAlreadySet), exactly like PoolSol's
-    # own registerKey.
+    # A second registration of the same shape is refused (keyAlreadySet).
     with pytest.raises(Exception):
         armada_sol._send_as(ctx, fee_admin_key, verifier, armada_sol._REGISTER_KEY_SIG, vk_value)
 
     # A caller who is not the fee admin cannot register or seal.
-    other_key = _wallet.private_key(4)
     with pytest.raises(Exception):
         armada_sol._send_as(ctx, other_key, verifier, armada_sol._SEAL_SIG)
 
     seal_receipt = armada_sol._send_as(ctx, fee_admin_key, verifier, armada_sol._SEAL_SIG)
     assert seal_receipt["status"] in ("0x1", 1), seal_receipt
     assert ctx.cast("call", verifier, armada_sol._IS_SEALED_SIG) == "true"
+
+    # alreadySealed: even a brand-new shape's registerKey is refused once sealed.
+    with pytest.raises(Exception):
+        armada_sol._send_as(
+            ctx,
+            fee_admin_key,
+            verifier,
+            armada_sol._REGISTER_KEY_SIG,
+            '(1,1,("ipfs",(1,2),([3,4],[5,6]),([7,8],[9,10]),([11,12],[13,14]),[(15,16),(17,18)]))',
+        )
+
+    # Zero fallback(): an unrecognized 4-byte selector reverts outright.
+    with pytest.raises(Exception):
+        ctx.cast("call", verifier, "--data", "0xdeadbeef")
+
+
+def test_real_poolsol_matches_provenance_seals_and_shields_a_real_erc20(ctx: Context) -> None:
+    """The REAL vendored env/armada-sol/PoolSol.sol, linked against real circomlib Poseidon
+    libraries and a real deployed Groth16Verifier.sol: its runtime (with the PoseidonT3/
+    PoseidonT4 links and the feeAdmin/treasury/verifier/maxBatch immutables zeroed) hashes to
+    provenance.json's recorded runtimeSha256 -- the same byte-for-byte statement
+    ArmadaSol/Bytecode/Pool/Code.lean makes in armada-laconic-mono. `shield` reverts notSealed()
+    before the verifier is sealed, and zeroShieldAmount() for a zero-value request; once sealed,
+    it transfers a real ERC-20 into the pool, records a real Poseidon commitment preimage, and
+    advances merkleRoot() off the empty-tree root."""
+    fee_admin_key = _wallet.private_key(3)
+    fee_admin = _wallet.address(3)
+    treasury = _wallet.address(9)
+
+    poseidon_t3 = _deploy_poseidon(ctx, "PoseidonT3")
+    poseidon_t4 = _deploy_poseidon(ctx, "PoseidonT4")
+    verifier, _ = armada_sol._deploy_groth16_verifier(ctx, fee_admin)
+
+    prov = armada_sol._provenance()
+    code = armada_sol._link(
+        armada_sol._compile_source(armada_sol._SOURCE, "PoolSol", prov["solc"]),
+        {"PoseidonT3": poseidon_t3, "PoseidonT4": poseidon_t4},
+    )
+    max_batch = 10
+    args = ctx._run(
+        [
+            "cast",
+            "abi-encode",
+            armada_sol._CONSTRUCTOR_SIG,
+            fee_admin,
+            treasury,
+            verifier,
+            str(max_batch),
+            "1",
+            "200",
+        ]
+    )
+    receipt = ctx.send("--create", "0x" + code + args.removeprefix("0x"))
+    assert receipt["status"] in ("0x1", 1), receipt
+    pool = receipt["contractAddress"]
+
+    armada_sol._check_runtime(
+        ctx,
+        pool,
+        prov,
+        link_addresses={"PoseidonT3": poseidon_t3, "PoseidonT4": poseidon_t4},
+        immutable_values={
+            "feeAdmin": fee_admin,
+            "treasury": treasury,
+            "verifier": verifier,
+            "maxBatch": hex(max_batch),
+        },
+    )
+
+    empty_tree_root = ctx.cast("call", pool, "merkleRoot()(bytes32)")
+    assert empty_tree_root == hex(
+        9493149700940509817378043077993653487291699154667385859234945399563579865744
+    )
+
+    usdc = _deploy_mock_usdc(ctx)
+    shield_value = 100_000
+    mint_receipt = ctx.send(usdc, "mint(address,uint256)", ctx.deployer_address, str(shield_value))
+    assert mint_receipt["status"] in ("0x1", 1), mint_receipt
+    approve_receipt = ctx.send(usdc, "approve(address,uint256)", pool, str(shield_value))
+    assert approve_receipt["status"] in ("0x1", 1), approve_receipt
+
+    shield_sig = "shield(((bytes32,(uint8,address,uint256),uint120),(bytes32[3],bytes32))[],address)"
+    npk = "0x" + "11" * 32
+
+    def shield_args(value: int) -> str:
+        return f"[(({npk},(0,{usdc},0),{value}),([{_ZERO_WORD},{_ZERO_WORD},{_ZERO_WORD}],{_ZERO_WORD}))]"
+
+    # notSealed: shield reverts before the verifier is sealed.
+    with pytest.raises(Exception):
+        ctx.send(pool, shield_sig, shield_args(shield_value), _ZERO_ADDRESS)
+
+    seal_receipt = armada_sol._send_as(ctx, fee_admin_key, verifier, armada_sol._SEAL_SIG)
+    assert seal_receipt["status"] in ("0x1", 1), seal_receipt
+    assert ctx.cast("call", verifier, armada_sol._IS_SEALED_SIG) == "true"
+
+    # zeroShieldAmount: a zero-value request still reverts once sealed.
+    with pytest.raises(Exception):
+        ctx.send(pool, shield_sig, shield_args(0), _ZERO_ADDRESS)
+
+    shield_receipt = ctx.send(pool, shield_sig, shield_args(shield_value), _ZERO_ADDRESS)
+    assert shield_receipt["status"] in ("0x1", 1), shield_receipt
+
+    pool_balance = ctx.cast("call", usdc, "balanceOf(address)(uint256)", pool)
+    assert pool_balance.split()[0] == str(shield_value)
+
+    fee = shield_value // 200  # feeNum=1, feeDen=200
+    base_value = shield_value - fee
+    token_word = ctx._run(["cast", "to-uint256", usdc])
+    value_word = ctx._run(["cast", "to-uint256", str(base_value)])
+    commitment = ctx.cast(
+        "call", poseidon_t4, "poseidon(bytes32[3])(bytes32)", f"[{npk},{token_word},{value_word}]"
+    )
+
+    preimage = ctx.cast(
+        "call",
+        pool,
+        "preimageOf(bytes32)((bytes32,(uint8,address,uint256),uint120))",
+        commitment,
+    )
+    # cast prints the tuple with a checksummed address and a human-readable "[1e5]" suffix on
+    # the value; match structurally rather than the exact formatting.
+    match = re.match(r"\((0x[0-9a-fA-F]+), \(0, (0x[0-9a-fA-F]+), 0\), (\d+)", preimage)
+    assert match, preimage
+    assert match.group(1).lower() == npk.lower()
+    assert match.group(2).lower() == usdc.lower()
+    assert int(match.group(3)) == base_value
+
+    root_after_shield = ctx.cast("call", pool, "merkleRoot()(bytes32)")
+    assert root_after_shield != empty_tree_root
 
 
 def test_deploy_frost_external_and_charter_hub_custodian(ctx: Context, tmp_path: Path) -> None:
