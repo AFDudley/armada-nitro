@@ -35,10 +35,13 @@
  *      (`feeRatio`, solc's layout) holds the two halves.
  *   2. shield three notes of 10 USDC each in one batched `shield(ShieldRequest[], address)` call:
  *      the payer's balance drops by 30 USDC, the pool's rises by 30 USDC, and the one `Shield`
- *      event's `commitments[i]` (the plaintext preimage: npk, token, value after the shield fee)
- *      hashes with Poseidon(npk, token, value) to the leaf each independent depth-16 tree
- *      (circomlibjs, Railgun's zero value, P2) expects. After the batch, `pool.merkleRoot()` (a
- *      real view call) must equal that independently computed root.
+ *      event PER note (lib/armada-poc's ShieldModule emits one `Shield` log per shielded note,
+ *      not one batched log for the whole call -- its own `commitments` field is always a single-
+ *      element array; independently confirmed by decoding a real receipt) gives `commitments[0]`
+ *      (the plaintext preimage: npk, token, value after the shield fee), which hashes with
+ *      Poseidon(npk, token, value) to the leaf each independent depth-16 tree (circomlibjs,
+ *      Railgun's zero value, P2) expects. After the batch, `pool.merkleRoot()` (a real view
+ *      call) must equal that independently computed root.
  *   3. transact: a real Groth16 proof of a private transfer, made by Armada's SDK, shielded into
  *      and scanned directly from PoolSol itself (not a separate Armada pool): the engine loads
  *      PoolSol as its network (`engine.loadNetwork(chain, poolSol, ...)`, called directly rather
@@ -414,20 +417,24 @@ async function main() {
     const payerDelta = payerBefore - (await usdc.balanceOf(payer.address));
     const poolDelta = (await usdc.balanceOf(poolSol)) - poolBefore;
     const commitments: bigint[] =
-      events.length === 1
-        ? events[0]!.args.commitments.map((c: ethers.Result) =>
-            BigInt(
-              // c is PREIMAGE's positional shape (npk, token, value); c[1] is TokenData
-              // (tokenType, tokenAddress, tokenSubID), PREIMAGE/CIPHERTEXT being unnamed tuples
-              // throughout this file (same positional access the batch-decoding below uses).
-              poseidon.F.toString(
-                poseidon([BigInt(c[0]), BigInt(c[1][1]), c[2]]),
+      events.length === SHIELD_NOTE_COUNT
+        ? events
+            .flatMap((e) => e!.args.commitments as ethers.Result[])
+            .map((c: ethers.Result) =>
+              BigInt(
+                // c is PREIMAGE's positional shape (npk, token, value); c[1] is TokenData
+                // (tokenType, tokenAddress, tokenSubID), PREIMAGE/CIPHERTEXT being unnamed
+                // tuples throughout this file (same positional access the batch-decoding below
+                // uses).
+                poseidon.F.toString(
+                  poseidon([BigInt(c[0]), BigInt(c[1][1]), c[2]]),
+                ),
               ),
-            ),
-          )
+            )
         : [];
     const eventsOk =
-      events.length === 1 &&
+      events.length === SHIELD_NOTE_COUNT &&
+      events.every((e) => e!.args.commitments.length === 1) &&
       commitments.length === SHIELD_NOTE_COUNT &&
       commitments.every((c, i) => c === expectedCommitments[i]) &&
       payerDelta === SHIELD_AMOUNT * BigInt(SHIELD_NOTE_COUNT) &&
