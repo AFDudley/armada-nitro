@@ -589,7 +589,9 @@ def verify(ctx: Context, action: str) -> None:
         if stored_pool.lower() != charter_adjudicator["pool"].lower():
             raise ctx.fail("Charter AdjudicatorSol's pool does not match the configured PoolSol")
         for asset in charter_adjudicator.get("assets", []):
-            is_asset = ctx.cast("call", charter_adjudicator["adjudicatorSol"], "isAsset(address)(bool)", asset)
+            is_asset = ctx.cast(
+                "call", charter_adjudicator["adjudicatorSol"], "isAsset(address)(bool)", asset
+            )
             if is_asset != "true":
                 raise ctx.fail(f"Charter AdjudicatorSol does not recognize configured asset {asset}")
 

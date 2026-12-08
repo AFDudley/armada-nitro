@@ -103,4 +103,3 @@ channel-authorized ForceMove lifecycle (`challenge`/`checkpoint`/`conclude`), an
 To take a new version: copy `armada-sol/out/AdjudicatorSol.sol` from the monorepo at the new
 commit, and write `adjudicator-sol-provenance.json` again the same way (or, once
 `ArmadaSol/Bytecode/Adjudicator/Code.lean` lands, re-verify against it and add its `statement`).
-
