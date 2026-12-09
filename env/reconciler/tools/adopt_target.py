@@ -5,13 +5,17 @@ Usage:
 
 Reads a reconcile manifest (the JSON produced by a full fixturenet reconcile run),
 extracts every module's deployed addresses, and writes a new reconcile target with
-all seven modules (weth, usdc, cctp, aave, lido, armada, armada_nitro) set to
-``adopt`` mode.
+all six modules (weth, usdc, cctp, aave, lido, armada) set to ``adopt`` mode.
+
+armada_sol (PoolSol/Groth16Verifier/Charter HubCustodianSol/AdjudicatorSol/ConsensusAppSol)
+supports only ``deploy`` mode (env/reconciler/modules/armada_sol.py: `apply()` rejects
+anything else), so it is never part of this all-adopt target; adopt-mode parity for the
+Charter custodian/adjudicator is not yet built.
 
 The script prints a single JSON object to stdout on success:
     {"out": "<path written>", "modules": {"weth": {...}, "usdc": {...}, ...}}
 
-Exit non-zero and name the missing module if any of the seven required modules
+Exit non-zero and name the missing module if any of the six required modules
 is absent from the manifest.
 """
 
@@ -23,16 +27,7 @@ import sys
 from pathlib import Path
 from typing import Any, cast
 
-# `import reconciler.modules._wallet` (used to derive armada_nitro's group-key
-# coordinates via `cast wallet`) resolves against ``env/`` -- the same
-# ``mypy_path``/PYTHONPATH root the reconciler package lives under. Make the
-# tool self-locating so it works from a bare `python3 env/reconciler/tools/
-# adopt_target.py` at the repo root with no PYTHONPATH set.
-_ENV_ROOT = Path(__file__).resolve().parents[2]
-if str(_ENV_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ENV_ROOT))
-
-# The seven modules this tool must include in the target, in dependency order.
+# The six modules this tool must include in the target, in dependency order.
 _REQUIRED_MODULES = (
     "weth",
     "usdc",
@@ -40,8 +35,8 @@ _REQUIRED_MODULES = (
     "aave",
     "lido",
     "armada",
-    "armada_nitro",
 )
+
 
 # Per target module: the ordered adopt fields to write, each as a triple
 # ``(out_field, manifest_key, source_field)`` -- the tool reads
@@ -83,38 +78,18 @@ _MODULE_FIELDS: dict[str, list[tuple[str, str, str]]] = {
         ("usdc", "armada", "usdc"),
         ("deployBlock", "armada", "deployBlock"),
     ],
-    "armada_nitro": [
-        ("adjudicator", "armadaNitro", "adjudicator"),
-        ("consensusApp", "armadaNitro", "consensusApp"),
-        ("hubCustodian", "armadaNitro", "hubCustodian"),
-    ],
 }
 
-# Optional adopt fields: carried through when the manifest records them, omitted
-# when it does not. A full deploy manifest records armada_nitro's group-key scalar
-# and revocation delay (the E8 verify shape); a lighter fixturenet manifest that
-# only recorded the three custodian addresses is still a valid input.
-_MODULE_OPTIONAL_FIELDS: dict[str, list[tuple[str, str, str]]] = {
-    "armada_nitro": [
-        ("revocationDelay", "armadaNitro", "revocationDelay"),
-        ("groupKeyScalar", "armadaNitro", "groupKeyScalar"),
-    ],
-}
+# Optional adopt fields: carried through when the manifest records them, omitted when it
+# does not. No module currently has one; kept so a future module can add entries here
+# without any other code in this file changing.
+_MODULE_OPTIONAL_FIELDS: dict[str, list[tuple[str, str, str]]] = {}
 
 
 def _read_manifest(path: Path) -> dict[str, Any]:
     """Read and return the JSON manifest at *path*."""
     text = path.read_text(encoding="utf-8")
     return cast("dict[str, Any]", json.loads(text))
-
-
-def _derive_group_key(scalar: str) -> tuple[str, str]:
-    """The secp256k1 public-key X/Y coordinates for a private scalar, derived the
-    same way env/reconciler/modules/armada_nitro.py's adopt-verify does -- via
-    ``cast wallet public-key`` (reconciler.modules._wallet.public_key_xy)."""
-    from reconciler.modules._wallet import public_key_xy
-
-    return public_key_xy(scalar)
 
 
 def _build_adopt_entry(module_name: str, manifest: dict[str, Any]) -> dict[str, Any]:
@@ -146,16 +121,6 @@ def _build_adopt_entry(module_name: str, manifest: dict[str, Any]) -> dict[str, 
         if isinstance(section, dict) and section.get(source_field) is not None:
             result[out_field] = section[source_field]
 
-    # armada_nitro records a plain group-key scalar in a full deploy manifest; the
-    # target carries the derived X/Y coordinates the custodian exposes and
-    # adopt-verify reads, exactly as env/reconciler/modules/armada_nitro.py derives
-    # them. A lighter manifest without the scalar simply omits these.
-    if module_name == "armada_nitro" and "groupKeyScalar" in result:
-        scalar = result.pop("groupKeyScalar")
-        group_key_x, group_key_y = _derive_group_key(scalar)
-        result["groupKeyX"] = group_key_x
-        result["groupKeyY"] = group_key_y
-
     return result
 
 
@@ -166,10 +131,10 @@ def build_adopt_target(manifest: dict[str, Any]) -> dict[str, Any]:
         manifest: A full fixturenet deploy manifest.
 
     Returns:
-        A target dict with ``network`` and all seven modules in adopt mode.
+        A target dict with ``network`` and all six modules in adopt mode.
 
     Raises:
-        SystemExit: If any of the seven required modules is missing from the
+        SystemExit: If any of the six required modules is missing from the
             manifest. The message names the missing module(s).
     """
     target: dict[str, Any] = {"network": manifest.get("network", {})}

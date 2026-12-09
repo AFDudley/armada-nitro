@@ -16,16 +16,6 @@
       "usdc": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"
     }
   },
-  "armada_nitro": {
-    "adopt": {
-      "adjudicator": "0x7gB30R8oL1P6Q3R59m285UqR1pN4O5n6J7k8L9g",
-      "consensusApp": "0x8hC41S9pM2Q7R4S60n396VrS2qO5P6o7K8l9M0h",
-      "groupKeyX": "0x4f6340cfdd930a6f54e730188e3071d150877fa664945fb6f120c18b56ce1c09",
-      "groupKeyY": "0x802a5e67c00a70d85b9a088eac7cf5b9fb46ac5c0b2bd7d1e189fac210f6b7ef",
-      "hubCustodian": "0x9iD52T0qN3R8S5T71o407WsT3rP6Q7p8L9m0N1i",
-      "revocationDelay": 60
-    }
-  },
   "cctp": {
     "adopt": {
       "domain": 0,

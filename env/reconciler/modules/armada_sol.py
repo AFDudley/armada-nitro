@@ -23,13 +23,14 @@ and `transactOwned` revert with `notSealed` (reached through a staticcall to the
 `isSealed()`) until `seal()` runs on the verifier; `registerKey`/`registerOwnedKey`/`seal` revert
 with `alreadySealed` once it has.
 
-apply() compiles both sources with solc 0.8.31 under each one's recorded profile, deploys
+apply() compiles each source with solc 0.8.31 under its recorded profile, deploys
 Groth16Verifier first, then links PoolSol against it and against the PoseidonT3/PoseidonT4
 contracts the armada module records (Armada's own deploy creates them), deploys with the target's
 initial fee ratio, then registers the verifying keys of Armada's circuit build
-(/src/armada-circuits/build/<n>x<m>/vkey.json) for the shapes that Armada's deploy registers, and
-seals the verifier. The circuit release has no owned circuit, so no `registerOwnedKey` call is
-made.
+(/src/armada-circuits/build/<n>x<m>/vkey.json) for the shapes that Armada's deploy registers, plus
+the real armada-circuits `N+M+3` IC owned shapes this module itself needs
+(/src/armada-circuits/build/<n>x<m>_owned/vkey.json, `_OWNED_TESTING_ARTIFACT_CONFIGS`,
+registered via `registerOwnedKey`), and seals the verifier.
 
 apply() redeploys when the recorded `monorepoCommit` differs from provenance.json's: a deployed
 pool of a different version is not a match, so apply() deploys the current version and replaces
@@ -41,41 +42,55 @@ deploy, registration and seal in the same run reports action "deployed"; finishi
 sealing an existing, unsealed verifier reports "configured"; an existing, already-sealed verifier
 reports "present" and sends no transaction.
 
-verify() checks four things, two of them oracles from outside the code under test:
+verify() checks several things, some of them oracles from outside the code under test:
 - PoolSol's deployed runtime, with the link and immutable bytes set to zero, has the SHA-256 that
   provenance.json records from the Lean statement; the link bytes are the recorded Poseidon
   addresses; the immutable bytes are the fee admin, the maximum batch and the verifier's address;
 - Groth16Verifier's deployed runtime, with its one immutable (feeAdmin) zeroed, has the SHA-256
   that groth16-verifier-provenance.json records from this module's own compile;
 - the verifier is sealed (`isSealed()` reads true);
-- for each shape, the key in the verifier's storage (read by solc's storage layout) is equal to
-  the key that the demo3 pool on Sepolia returns from `getVerificationKey`; a missing or zero key
-  cannot equal Sepolia's nonzero one, so this also proves the key is present. (Sepolia's demo3
-  pool is Armada's own, pre-Charter-split contract, where `getVerificationKey` still lives on the
-  pool itself -- unrelated to Groth16Verifier.sol's own storage layout, which this module reads
-  directly since Groth16Verifier.sol exposes no such getter.)
+- for each plain shape, the key in the verifier's storage (read by solc's storage layout) is equal
+  to the key that the demo3 pool on Sepolia returns from `getVerificationKey`; a missing or zero
+  key cannot equal Sepolia's nonzero one, so this also proves the key is present. (Sepolia's
+  demo3 pool is Armada's own, pre-Charter-split contract, where `getVerificationKey` still lives
+  on the pool itself -- unrelated to Groth16Verifier.sol's own storage layout, which this module
+  reads directly since Groth16Verifier.sol exposes no such getter.) Owned shapes have no such
+  Sepolia oracle, so verify() only proves each is registered.
 
 A Charter HubCustodianSol is vendored the same way (env/armada-sol/HubCustodianSol.sol,
 hub-custodian-sol-provenance.json -- the REAL Charter-emitted, Blanc-verified contract,
-armada-laconic-mono @ 41e48d1fc1; see env/armada-sol/README.md), FROST-only (operator ruling
+armada-laconic-mono @ 67d4732fa; see env/armada-sol/README.md), FROST-only (operator ruling
 2026-12-07: no delegate ECDSA keys, no `revocationDelay` -- its constructor takes only the FROST
 group key). It links against FROSTExternal (src/FROSTExternal.sol, this repository's own code,
 built with `forge build`, never vendored) instead of inlining frost-secp256k1-evm/FROST.sol the
 way src/HubCustodian.sol does. `_deploy_charter_hub_custodian()` deploys FROSTExternal fresh, then
 HubCustodianSol.sol linked against it, once a target sets `charterHubCustodianGroupKeyFile`.
 
+A Charter ConsensusAppSol is vendored the same way too (env/armada-sol/ConsensusAppSol.sol,
+consensusapp-sol-provenance.json -- armada-laconic-mono @ 16ecadc9b), a zero-arg, library-free,
+immutable-free contract: `_deploy_consensus_app()` deploys it once, in the same
+`charterHubCustodianGroupKeyFile`-gated branch, for use as any channel's `appDefinition`.
+
 A Charter AdjudicatorSol is vendored the same way too (env/armada-sol/AdjudicatorSol.sol,
-adjudicator-sol-provenance.json -- the REAL Charter-emitted, note-native channel adjudicator,
-armada-laconic-mono @ d10e063492). It declares no external library (no `links` entry) and its only
-immutable is the pool address (`immutables.pool`). `_deploy_charter_adjudicator()` deploys it
-directly (no linking) against the pool armadaSol itself deployed/observed and a target's
-`charterAdjudicatorAssets` list, in the same `charterHubCustodianGroupKeyFile`-gated branch as the
-custodian above.
+adjudicator-sol-provenance.json -- the REAL Charter-emitted, full-Nitro-parity, note-native
+channel adjudicator, armada-laconic-mono @ dd7013359). Unlike the pre-Nitro-parity version, it
+declares its own PoseidonT3 (`ownedNpk`'s libcall) and so has one `links` entry, resolved against
+the SAME real PoseidonT3 deployment PoolSol itself links; its only immutable is the pool address
+(`immutables.pool`). `_deploy_charter_adjudicator()` deploys it against the pool armadaSol itself
+deployed/observed and a target's `charterAdjudicatorAssets` list (symbolic names -- `"usdc"` and
+the shared asset registry's `"weth"`/`"wstETH"`/`"waUSDC"` -- resolved to live addresses by
+`_resolve_asset()`, never literal addresses baked into target config), in the same
+`charterHubCustodianGroupKeyFile`-gated branch as the custodian/ConsensusApp above.
+
+Wave 3 Charter cutover: this module's Charter deploy path is now the SOLE Nitro
+adjudicator/custodian this repository deploys -- the Opus `ArmadaNitroAdjudicator.sol`/
+`HubCustodian.sol`/`src/nitro/ConsensusApp.sol` and the `armada_nitro` reconciler module that
+deployed them are deleted.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 
 import hashlib
 import json
@@ -86,6 +101,13 @@ from reconciler.context import CastError, Context, resolve_target_mode, to_int
 from reconciler.modules import _wallet
 from reconciler.modules._circuits import CIRCUITS_BUILD_DIR
 from reconciler.modules.armada import _SEPOLIA_POOL, _TESTING_ARTIFACT_CONFIGS
+
+# The owned shapes this module's Groth16Verifier registers for the Charter pool's real
+# `transactOwned`/`verifyOwned` path (AdjudicatorSol's own `depositFromNote`/`transfer`/
+# `reclaim`, each a single-nullifier/single-commitment owned spend) -- armada-circuits'
+# real `N+M+3` IC `TransactOwned` build (armada-circuits @ w1-circuits-owned-shapes) has every
+# shape 1x1_owned through 8x4_owned; only (1, 1) is needed for AdjudicatorSol's own usage.
+_OWNED_TESTING_ARTIFACT_CONFIGS: list[tuple[int, int]] = [(1, 1)]
 
 _SOURCE_DIR = Path(__file__).resolve().parents[2] / "armada-sol"
 _SOURCE = _SOURCE_DIR / "PoolSol.sol"
@@ -131,7 +153,7 @@ _GROTH16_CONTRACT_NAME = "Groth16Verifier"
 _GROTH16_CONSTRUCTOR_SIG = "constructor(address)"
 
 # armada-nitro root (env/reconciler/modules/armada_sol.py -> repo root), to find FROSTExternal's
-# `forge build` artifact -- the same resolution armada_nitro.py's _ARMADA_NITRO_ROOT uses.
+# `forge build` artifact.
 _ARMADA_NITRO_ROOT = Path(__file__).resolve().parents[3]
 _FROST_EXTERNAL_ARTIFACT = _ARMADA_NITRO_ROOT / "out" / "FROSTExternal.sol" / "FROST.json"
 
@@ -145,8 +167,16 @@ _ADJUDICATOR_SOL_SOURCE = _SOURCE_DIR / "AdjudicatorSol.sol"
 _ADJUDICATOR_SOL_PROVENANCE = _SOURCE_DIR / "adjudicator-sol-provenance.json"
 _ADJUDICATOR_SOL_CONTRACT_NAME = "AdjudicatorSol"
 # (address poolAddr_, address[] memory assets0): no delegate keys, no FROST -- this contract
-# never touches participant authorization types, only the pool it reads notes from.
+# never touches participant authorization types, only the pool it reads notes from. Links its
+# own PoseidonT3 (the full-Nitro-parity rebuild's `ownedNpk`), against the SAME real circomlib
+# deployment PoolSol itself links (armada module's own poseidonT3 address).
 _ADJUDICATOR_SOL_CONSTRUCTOR_SIG = "constructor(address,address[])"
+
+_CONSENSUS_APP_SOL_SOURCE = _SOURCE_DIR / "ConsensusAppSol.sol"
+_CONSENSUS_APP_SOL_PROVENANCE = _SOURCE_DIR / "consensusapp-sol-provenance.json"
+_CONSENSUS_APP_SOL_CONTRACT_NAME = "ConsensusAppSol"
+# Zero-arg: `stateIsSupported` is `pure`, no state, no links, no immutables.
+_CONSENSUS_APP_SOL_CONSTRUCTOR_SIG = "constructor()"
 
 
 def _provenance() -> dict[str, Any]:
@@ -173,22 +203,29 @@ def _compile_source(
 ) -> dict[str, Any]:
     """solc's creation bytecode and its link references for `contract_name`, the sole contract
     in the flattened single-file source at `source`, compiled under `profile` (a provenance
-    record's `solc` field: `viaIR`, `optimizerRuns`, `evmVersion`). Shared by every Charter-
-    emitted contract this module deploys (PoolSol, Groth16Verifier.sol and HubCustodianSol.sol),
-    since armada-charter's `contract` command emits all of them the same way: one flattened file,
-    no imports, with foreign libraries linked by name afterward."""
+    record's `solc` field: `viaIR`, `optimizerRuns`, `evmVersion`, and optionally
+    `metadataBytecodeHash` -- AdjudicatorSol.sol's own profile turns the CBOR metadata trailer
+    off entirely, `"none"`, so its runtime hash never depends on the compiled file's path; every
+    other vendored contract leaves solc's default `"ipfs"` in place). Shared by every Charter-
+    emitted contract this module deploys (PoolSol, Groth16Verifier.sol, HubCustodianSol.sol,
+    AdjudicatorSol.sol and ConsensusAppSol.sol), since armada-charter's `contract` command emits
+    all of them the same way: one flattened file, no imports, with foreign libraries linked by
+    name afterward."""
     filename = source.name
+    settings: dict[str, Any] = {
+        "viaIR": profile["viaIR"],
+        "optimizer": {"enabled": True, "runs": profile["optimizerRuns"]},
+        "evmVersion": profile["evmVersion"],
+        "outputSelection": {
+            filename: {contract_name: ["evm.bytecode.object", "evm.bytecode.linkReferences"]}
+        },
+    }
+    if "metadataBytecodeHash" in profile:
+        settings["metadata"] = {"bytecodeHash": profile["metadataBytecodeHash"]}
     request = {
         "language": "Solidity",
         "sources": {filename: {"content": source.read_text()}},
-        "settings": {
-            "viaIR": profile["viaIR"],
-            "optimizer": {"enabled": True, "runs": profile["optimizerRuns"]},
-            "evmVersion": profile["evmVersion"],
-            "outputSelection": {
-                filename: {contract_name: ["evm.bytecode.object", "evm.bytecode.linkReferences"]}
-            },
-        },
+        "settings": settings,
     }
     result = subprocess.run(
         [str(solc), "--standard-json"], input=json.dumps(request), capture_output=True, text=True
@@ -213,11 +250,16 @@ def _link(bytecode: dict[str, Any], addresses: dict[str, str]) -> str:
     return code
 
 
-def _vk_value(n: int, m: int) -> str:
+def _vk_value(n: int, m: int, *, owned: bool = False) -> str:
     """The key of shape (n, m) as a `cast abi-encode` tuple, formatted as Armada's
     `formatVKeyForSolidity` (lib/artifacts.ts) formats it: G2 coordinates swapped, and the
-    `QmPOC_<n>x<m>` artifacts hash."""
-    vk = json.loads((CIRCUITS_BUILD_DIR / f"{n}x{m}" / "vkey.json").read_text())
+    `QmPOC_<n>x<m>` artifacts hash. `owned=True` reads the real armada-circuits `N+M+3` IC
+    `TransactOwned` build (`<n>x<m>_owned/vkey.json`, `ArmadaSol.Bytecode.ConsensusApp`'s sibling
+    `TransactOwned.circom` shapes, armada-circuits @ w1-circuits-owned-shapes) instead of the
+    plain `Transact` one -- the shape `AdjudicatorSol.depositFromNote`/`transfer`/`reclaim`'s
+    own `ownedNpk`/real BN254 Groth16 `verifyOwned` path needs."""
+    shape_dir = f"{n}x{m}_owned" if owned else f"{n}x{m}"
+    vk = json.loads((CIRCUITS_BUILD_DIR / shape_dir / "vkey.json").read_text())
 
     def g1(p: list[str]) -> str:
         return f"({p[0]},{p[1]})"
@@ -227,7 +269,7 @@ def _vk_value(n: int, m: int) -> str:
 
     ic = ",".join(g1(p) for p in vk["IC"])
     return (
-        f"(QmPOC_{n}x{m},{g1(vk['vk_alpha_1'])},{g2(vk['vk_beta_2'])},{g2(vk['vk_gamma_2'])},"
+        f"(QmPOC_{shape_dir},{g1(vk['vk_alpha_1'])},{g2(vk['vk_beta_2'])},{g2(vk['vk_gamma_2'])},"
         f"{g2(vk['vk_delta_2'])},[{ic}])"
     )
 
@@ -247,23 +289,41 @@ def _deploy_groth16_verifier(ctx: Context, fee_admin: str) -> tuple[str, int]:
     return receipt["contractAddress"], to_int(receipt["gasUsed"])
 
 
+def _resolve_asset(ctx: Context, name: str) -> str:
+    """An asset's address by its target-config name: `"usdc"` resolves against the `armada`
+    module's own manifest entry (the SAME USDC the pool/adjudicator already use); every other
+    name (`"weth"`, `"wstETH"`, `"waUSDC"`) resolves against `ctx.manifest["assets"]`, the shared
+    asset registry every other module (weth/lido/aave) writes into."""
+    if name == "usdc":
+        armada = ctx.manifest.get("armada")
+        address = armada.get("usdc") if armada else None
+    else:
+        address = ctx.manifest.get("assets", {}).get(name)
+    if not address:
+        raise ctx.fail(
+            f"charterAdjudicatorAssets names {name!r}, which has not been reconciled; "
+            "run its module before armada_sol (MODULE_ORDER)"
+        )
+    return cast("str", address)
+
+
 def apply(ctx: Context, observed: dict[str, Any] | None) -> tuple[str, int]:
     mode, params = resolve_target_mode(ctx.target["armada_sol"])
     if mode != "deploy":
         raise ctx.fail("armada_sol supports only deploy")
     prov = _provenance()
 
+    armada = ctx.manifest.get("armada")
+    if not armada or not armada.get("poseidonT3") or not armada.get("poseidonT4"):
+        raise ctx.fail(
+            "armada has not recorded its Poseidon contracts; run it before armada_sol (MODULE_ORDER)"
+        )
+
     gas_total = 0
     deployed_now = False
     if observed and observed.get("pool") and observed.get("monorepoCommit") == prov["monorepoCommit"]:
         sol = dict(observed)
     else:
-        armada = ctx.manifest.get("armada")
-        if not armada or not armada.get("poseidonT3") or not armada.get("poseidonT4"):
-            raise ctx.fail(
-                "armada has not recorded its Poseidon contracts; run it before armada_sol (MODULE_ORDER)"
-            )
-
         fee_admin = _wallet.address(_FEE_ADMIN_ACCOUNT_INDEX)
         treasury = _wallet.address(_TREASURY_ACCOUNT_INDEX)
         max_batch = int(params["maxBatch"])
@@ -322,9 +382,20 @@ def apply(ctx: Context, observed: dict[str, Any] | None) -> tuple[str, int]:
                 raise ctx.fail(f"registerKey({n},{m}) reverted: tx {receipt['transactionHash']}")
             gas_total += to_int(receipt["gasUsed"])
             registered_now = True
-        # The circuit release has no owned circuit (armada.py's _TESTING_ARTIFACT_CONFIGS has no
-        # owned shapes), so no registerOwnedKey call is made here; an owned shape would register
-        # the same way, against _OWNED_VERIFICATION_KEYS_SLOT and _REGISTER_OWNED_KEY_SIG.
+        # Owned shapes (AdjudicatorSol.depositFromNote/transfer/reclaim's real `transactOwned`
+        # -> `verifyOwned` path): the real armada-circuits `N+M+3` IC `TransactOwned` build
+        # (armada-circuits @ w1-circuits-owned-shapes), registered against
+        # `_OWNED_VERIFICATION_KEYS_SLOT`/`_REGISTER_OWNED_KEY_SIG`, separately from the plain
+        # shapes `_TESTING_ARTIFACT_CONFIGS` above registers.
+        for n, m in _OWNED_TESTING_ARTIFACT_CONFIGS:
+            if _key_registered(ctx, verifier, _OWNED_VERIFICATION_KEYS_SLOT, n, m):
+                continue
+            value = f"({n},{m},{_vk_value(n, m, owned=True)})"
+            receipt = _send_as(ctx, fee_admin_key, verifier, _REGISTER_OWNED_KEY_SIG, value)
+            if to_int(receipt["status"]) != 1:
+                raise ctx.fail(f"registerOwnedKey({n},{m}) reverted: tx {receipt['transactionHash']}")
+            gas_total += to_int(receipt["gasUsed"])
+            registered_now = True
         receipt = _send_as(ctx, fee_admin_key, verifier, _SEAL_SIG)
         if to_int(receipt["status"]) != 1:
             raise ctx.fail(f"seal() reverted: tx {receipt['transactionHash']}")
@@ -334,8 +405,11 @@ def apply(ctx: Context, observed: dict[str, Any] | None) -> tuple[str, int]:
     ctx.manifest["armadaSol"] = sol
     pool = sol["pool"]
 
-    # Charter HubCustodianSol: deploys once the target sets `charterHubCustodianGroupKeyFile`
-    # (env/targets/fixturenet.json does, reusing armada_nitro's own FROST group file).
+    # Charter HubCustodianSol/AdjudicatorSol/ConsensusAppSol: deploy once the target sets
+    # `charterHubCustodianGroupKeyFile` (env/targets/fixturenet.json does). The SOLE Nitro
+    # adjudicator/custodian (Wave 3 cutover: Opus ArmadaNitroAdjudicator/HubCustodian/ConsensusApp
+    # and the armada_nitro reconciler module are deleted; this gated block is the only deploy
+    # path for the custodian/adjudicator now).
     charter_action = None
     if _HUB_CUSTODIAN_SOL_SOURCE.exists() and _HUB_CUSTODIAN_SOL_PROVENANCE.exists():
         group_key_file = params.get("charterHubCustodianGroupKeyFile")
@@ -351,13 +425,32 @@ def apply(ctx: Context, observed: dict[str, Any] | None) -> tuple[str, int]:
                 gas_total += charter_gas
                 charter_action = "deployed"
 
+            # ConsensusAppSol: a single, zero-arg, immutable-free contract -- deployed once and
+            # reused as `appDefinition` for every virtual/ledger channel a target wants it for.
+            if _CONSENSUS_APP_SOL_SOURCE.exists() and _CONSENSUS_APP_SOL_PROVENANCE.exists():
+                consensus_prov = _consensus_app_sol_provenance()
+                consensus_observed = ctx.manifest.get("charterConsensusApp")
+                if (
+                    consensus_observed
+                    and consensus_observed.get("monorepoCommit") == consensus_prov["monorepoCommit"]
+                ):
+                    ctx.manifest["charterConsensusApp"] = dict(consensus_observed)
+                else:
+                    consensus_app, consensus_gas = _deploy_consensus_app(ctx, consensus_prov)
+                    consensus_app["monorepoCommit"] = consensus_prov["monorepoCommit"]
+                    ctx.manifest["charterConsensusApp"] = consensus_app
+                    gas_total += consensus_gas
+                    charter_action = "deployed"
+
             # Once the custodian above exists, the note-native channel adjudicator deploys
             # against the SAME pool armadaSol itself just deployed/observed (`pool`, above),
-            # configured with the target's asset list. No library to link (AdjudicatorSol.sol
-            # declares none).
+            # configured with the target's asset list (symbolic names -- "usdc" and the shared
+            # asset registry's "weth"/"wstETH"/"waUSDC" -- resolved to live addresses, never
+            # literal addresses baked into target config ahead of deploy), linked against the
+            # SAME real PoseidonT3 deployment PoolSol itself links (`ownedNpk`'s own libcall).
             if _ADJUDICATOR_SOL_SOURCE.exists() and _ADJUDICATOR_SOL_PROVENANCE.exists():
                 adj_prov = _adjudicator_sol_provenance()
-                assets = list(params.get("charterAdjudicatorAssets", []))
+                assets = [_resolve_asset(ctx, name) for name in params.get("charterAdjudicatorAssets", [])]
                 adj_observed = ctx.manifest.get("charterAdjudicatorSol")
                 if (
                     adj_observed
@@ -367,7 +460,9 @@ def apply(ctx: Context, observed: dict[str, Any] | None) -> tuple[str, int]:
                 ):
                     ctx.manifest["charterAdjudicatorSol"] = dict(adj_observed)
                 else:
-                    adjudicator, adjudicator_gas = _deploy_charter_adjudicator(ctx, pool, assets, adj_prov)
+                    adjudicator, adjudicator_gas = _deploy_charter_adjudicator(
+                        ctx, pool, assets, armada["poseidonT3"], adj_prov
+                    )
                     adjudicator["monorepoCommit"] = adj_prov["monorepoCommit"]
                     ctx.manifest["charterAdjudicatorSol"] = adjudicator
                     gas_total += adjudicator_gas
@@ -492,8 +587,8 @@ def _check_code(ctx: Context, sol: dict[str, Any], prov: dict[str, Any]) -> None
 
 
 def _uint(cast_output: str) -> int:
-    # `cast call ...(uintN)` pretty-prints large values as "123 [1.23e5]" (armada_nitro.py's
-    # own groupKeyX()/groupKeyY() check for its custodian hits the exact same output shape).
+    # `cast call ...(uintN)` pretty-prints large values as "123 [1.23e5]" (this module's own
+    # groupKeyX()/groupKeyY() check for Charter HubCustodianSol hits the exact same output shape).
     return to_int(cast_output.split()[0])
 
 
@@ -528,6 +623,14 @@ def verify(ctx: Context, action: str) -> None:
     if mismatches:
         raise ctx.fail(f"stored verification keys differ from Sepolia demo3 pool for shapes: {mismatches}")
 
+    # Owned shapes have no Sepolia demo3 oracle to compare against (the circuit release there
+    # has no owned circuit either); verify() only proves each configured owned shape is
+    # registered (a missing or zero key reads `alpha1.x == 0`, the same sentinel `apply()`'s own
+    # idempotency check uses).
+    for n, m in _OWNED_TESTING_ARTIFACT_CONFIGS:
+        if not _key_registered(ctx, verifier, _OWNED_VERIFICATION_KEYS_SLOT, n, m):
+            raise ctx.fail(f"Groth16Verifier owned verification key ({n},{m}) is not registered")
+
     charter = ctx.manifest.get("charterHubCustodian")
     if charter:
         hub_prov = _hub_custodian_sol_provenance()
@@ -545,6 +648,17 @@ def verify(ctx: Context, action: str) -> None:
         ):
             raise ctx.fail("Charter HubCustodianSol's group key does not match the configured FROST group")
 
+    charter_consensus_app = ctx.manifest.get("charterConsensusApp")
+    if charter_consensus_app:
+        consensus_prov = _consensus_app_sol_provenance()
+        _check_runtime(
+            ctx,
+            charter_consensus_app["consensusAppSol"],
+            consensus_prov,
+            link_addresses={},
+            immutable_values={},
+        )
+
     charter_adjudicator = ctx.manifest.get("charterAdjudicatorSol")
     if charter_adjudicator:
         adj_prov = _adjudicator_sol_provenance()
@@ -552,7 +666,7 @@ def verify(ctx: Context, action: str) -> None:
             ctx,
             charter_adjudicator["adjudicatorSol"],
             adj_prov,
-            link_addresses={},
+            link_addresses={name: sol["poseidonT3"] for name in adj_prov.get("links", {})},
             immutable_values={"pool": charter_adjudicator["pool"]},
         )
         stored_pool = ctx.cast("call", charter_adjudicator["adjudicatorSol"], "pool()(address)")
@@ -597,8 +711,8 @@ def _deploy_frost_external(ctx: Context) -> tuple[str, int]:
 
 def _charter_group_key(ctx: Context, params: dict[str, Any]) -> tuple[str, str]:
     """The FROST group public key (X, Y) for Charter's HubCustodianSol, from the frost-signer key
-    file named by the armada_sol target's `charterHubCustodianGroupKeyFile` parameter -- the same
-    file shape armada_nitro's own `groupKeyFile` reads (frost-signer's group-pubkey.json)."""
+    file named by the armada_sol target's `charterHubCustodianGroupKeyFile` parameter
+    (frost-signer's group-pubkey.json)."""
     key_file = Path(params["charterHubCustodianGroupKeyFile"])
     path = key_file if key_file.is_absolute() else ctx.state_dir / key_file
     raw = json.loads(path.read_text())
@@ -645,13 +759,14 @@ def _adjudicator_sol_provenance() -> dict[str, Any]:
 
 
 def _deploy_charter_adjudicator(
-    ctx: Context, pool: str, assets: list[str], prov: dict[str, Any]
+    ctx: Context, pool: str, assets: list[str], poseidon_t3: str, prov: dict[str, Any]
 ) -> tuple[dict[str, Any], int]:
-    """Deploys Charter's note-native AdjudicatorSol against `pool` (armadaSol's own PoolSol),
-    configured with `assets` -- the ERC-20 addresses `isAsset`/`depositFromNote` accept. No
-    libraries to link: AdjudicatorSol.sol declares no external library."""
+    """Deploys Charter's full-Nitro-parity, note-native AdjudicatorSol against `pool` (armadaSol's
+    own PoolSol), configured with `assets` -- the ERC-20 addresses `isAsset`/`depositFromNote`
+    accept -- and linked against `poseidon_t3` (the SAME real circomlib PoseidonT3 deployment
+    PoolSol itself links): the full-Nitro-parity rebuild's `ownedNpk` calls it directly."""
     bytecode = _compile_source(_ADJUDICATOR_SOL_SOURCE, _ADJUDICATOR_SOL_CONTRACT_NAME, prov["solc"])
-    code = _link(bytecode, {})
+    code = _link(bytecode, {name: poseidon_t3 for name in prov.get("links", {})})
     assets_arg = "[" + ",".join(assets) + "]"
     args = ctx._run(["cast", "abi-encode", _ADJUDICATOR_SOL_CONSTRUCTOR_SIG, pool, assets_arg])
     receipt = ctx.send("--create", "0x" + code + args.removeprefix("0x"))
@@ -664,4 +779,29 @@ def _deploy_charter_adjudicator(
         "pool": pool,
         "assets": assets,
     }
+    return charter, gas
+
+
+def _consensus_app_sol_provenance() -> dict[str, Any]:
+    prov: dict[str, Any] = json.loads(_CONSENSUS_APP_SOL_PROVENANCE.read_text())
+    actual = hashlib.sha256(_CONSENSUS_APP_SOL_SOURCE.read_bytes()).hexdigest()
+    if actual != prov["sourceSha256"]:
+        raise CastError(
+            f"{_CONSENSUS_APP_SOL_SOURCE} sha256 = {actual}, "
+            f"consensusapp-sol-provenance.json records {prov['sourceSha256']}"
+        )
+    return prov
+
+
+def _deploy_consensus_app(ctx: Context, prov: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """Deploys Charter's ConsensusAppSol: zero-arg constructor, no libraries, no immutables."""
+    bytecode = _compile_source(_CONSENSUS_APP_SOL_SOURCE, _CONSENSUS_APP_SOL_CONTRACT_NAME, prov["solc"])
+    code = _link(bytecode, {})
+    args = ctx._run(["cast", "abi-encode", _CONSENSUS_APP_SOL_CONSTRUCTOR_SIG])
+    receipt = ctx.send("--create", "0x" + code + args.removeprefix("0x"))
+    if to_int(receipt["status"]) != 1:
+        raise ctx.fail(f"ConsensusAppSol deploy reverted: tx {receipt['transactionHash']}")
+    gas = to_int(receipt["gasUsed"])
+
+    charter = {"consensusAppSol": receipt["contractAddress"]}
     return charter, gas

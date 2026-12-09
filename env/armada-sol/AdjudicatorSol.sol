@@ -6,17 +6,26 @@ interface IERC20 {
     function transfer(address to, uint256 amount) external returns (bool);
 }
 
+library PoseidonT3 {
+    function poseidon(bytes32[2] memory input) public pure returns (bytes32) {
+        (input);
+        revert("PoseidonT3: library not linked");
+    }
+}
+
 contract AdjudicatorSol {
-    error wrongChainId();
-    error channelFinalized();
-    error notSingleState();
-    error turnNumMismatch();
-    error notIncreasing();
-    error wrongSigCount();
+    error wrongChannelMode();
+    error notSupported();
     error notAuthorized();
-    error tooManyParticipants();
     error challengerNotParticipant();
     error notFinalState();
+    error notUnanimous();
+    error tooManyParticipants();
+    error tooManySigs();
+    error tooManyProofStates();
+    error tooManyAllocations();
+    error tooManyAssets();
+    error arithmetic();
     error mustNotUnshield();
     error wrongAdaptContract();
     error wrongAdaptParams();
@@ -24,7 +33,6 @@ contract AdjudicatorSol {
     error notErc20();
     error assetNotConfigured();
     error heldMismatch();
-    error depositNotPositive();
     error reentered();
     error notSingleTransaction();
     error poolCallFailed();
@@ -33,30 +41,62 @@ contract AdjudicatorSol {
     error collateralNotErc20();
     error collateralWrongAsset();
     error collateralValueMismatch();
-    error arithmetic();
+    error depositNotIncreasing();
     error notFinalized();
-    error outcomeMismatch();
+    error badOutcome();
+    error badAssetIndex();
     error fingerprintMismatch();
-    error wrongAsset();
-    error noHoldings();
-    error tooManyAllocations();
-    error overAllocation();
-    error transferNotMint();
-    error notOwnedByAdjudicator();
-    error wrongNullifiers();
+    error indicesNotSupported();
+    error payoutWrongDestination();
+    error payoutNotErc20();
+    error payoutWrongAsset();
+    error payoutValueMismatch();
+    error payoutCountMismatch();
     error remainderNotAdjudicatorOwned();
     error remainderNotErc20();
     error remainderWrongAsset();
     error remainderValueMismatch();
-    error badSig();
-    error tooManyAssets();
+    error transferNotMint();
+    error notOwnedByAdjudicator();
+    error notGuarantee();
+    error targetAssetMismatch();
+    error guaranteeAmountMismatch();
+    error newOutcomeLengthMismatch();
+    error newOutcomeMismatch();
+    error notFoundLeft();
+    error notFoundRight();
+    error poseidonFailed();
+    error malformed();
     event Deposited(bytes32 indexed channelId, address asset, uint256 amountHeld);
-    event AllocationUpdated(bytes32 indexed channelId, uint256 initialHoldings);
-    event ChallengeRegistered(bytes32 indexed channelId, uint256 turnNumRecord, uint256 finalizesAt, address challenger);
-    event ChallengeCleared(bytes32 indexed channelId, uint256 newTurnNumRecord);
+    event AllocationUpdated(bytes32 indexed channelId, address asset, uint256 initialHoldings, uint256 finalHoldings);
+    event Reclaimed(bytes32 indexed sourceChannelId);
+    event ChallengeRegistered(bytes32 indexed channelId, uint256 finalizesAt, SignedVariablePart[] proof, SignedVariablePart candidate);
+    event Checkpointed(bytes32 indexed channelId, uint48 newTurnNumRecord);
+    event ChallengeCleared(bytes32 indexed channelId, uint48 newTurnNumRecord);
     event Concluded(bytes32 indexed channelId, uint256 finalizesAt);
     enum TokenType { erc20, erc721, erc1155 }
     enum UnshieldType { none, normal, redirect }
+    struct SignedVariablePart {
+        VariablePart variablePart;
+        ChannelSignature[] sigs;
+    }
+    struct VariablePart {
+        SingleAssetExit[] outcome;
+        bytes appData;
+        uint48 turnNum;
+        bool isFinal;
+    }
+    struct SingleAssetExit {
+        address asset;
+        bytes assetMetadata;
+        Allocation[] allocations;
+    }
+    struct Allocation {
+        bytes32 destination;
+        uint256 amount;
+        uint8 allocationType;
+        bytes metadata;
+    }
     struct ChannelSignature {
         uint8 v;
         bytes32 r;
@@ -65,14 +105,13 @@ contract AdjudicatorSol {
     }
     struct FixedPart {
         address[] participants;
-        uint256 chainId;
-        uint256 challengeDuration;
+        uint64 channelNonce;
+        address appDefinition;
+        uint48 challengeDuration;
     }
-    struct VariablePart {
-        bytes outcome;
-        bytes appData;
-        uint256 turnNum;
-        bool isFinal;
+    struct RecoveredVariablePart {
+        VariablePart variablePart;
+        uint256 signedBy;
     }
     struct CommitmentPreimage {
         bytes32 npk;
@@ -85,7 +124,7 @@ contract AdjudicatorSol {
         uint256 tokenSubID;
     }
     struct ChannelStatus {
-        uint256 turnNumRecord;
+        uint48 turnNumRecord;
         uint256 finalizesAt;
         bytes32 fingerprint;
     }
@@ -128,17 +167,40 @@ contract AdjudicatorSol {
         bytes annotationData;
         bytes memo;
     }
-    struct Allocation {
-        bytes32 destination;
-        uint256 amount;
-        uint8 allocationType;
-        bytes metadata;
+    struct TransferFoldState {
+        uint256 surplus;
+        uint256 totalPayouts;
+        uint256 outIdx;
     }
-    struct SingleAssetExit {
+    struct GuaranteeMetadata {
+        bytes32 left;
+        bytes32 right;
+    }
+    struct ReclaimFoldState {
+        uint256 newIdx;
+        bool foundLeft;
+        bool foundRight;
+    }
+    struct ReclaimChecks {
         address asset;
-        bytes assetMetadata;
-        Allocation[] allocations;
+        bytes32 targetChannelId;
+        uint256 guaranteeAmount;
+        bytes32 newSourceFp;
     }
+    struct ReclaimArgs {
+        bytes32 sourceChannelId;
+        FixedPart fixedPart;
+        VariablePart variablePart;
+        bytes sourceOutcomeBytes;
+        uint256 sourceAssetIndex;
+        uint256 indexOfTargetInSource;
+        bytes32 targetStateHash;
+        bytes targetOutcomeBytes;
+        uint256 targetAssetIndex;
+    }
+    uint8 internal constant SIMPLE = 0;
+    uint8 internal constant WITHDRAW = 1;
+    uint8 internal constant GUARANTEE = 2;
     uint8 internal constant SHIELD = 3;
     bytes4 internal constant EIP1271_MAGIC = bytes4(0x1626ba7e);
     mapping(address => bool) internal configuredAssets;
@@ -156,44 +218,139 @@ contract AdjudicatorSol {
         }
     }
 
-    function isAuthorizedBy(bytes32 digest, ChannelSignature memory sig, address participant) internal view returns (bool) {
-        address signer = ecrecover(digest, sig.v, sig.r, sig.s);
-        if ((signer == participant)) {
-            return true;
-        } else {
-            bool hasC = (participant.code.length > 0);
-            if (!(hasC)) {
-                return false;
-            } else {
-                (bool ok, bytes memory out) = participant.staticcall(abi.encodeWithSelector(bytes4(0x1626ba7e), digest, sig.raw));
-                if ((ok && (out.length >= 32))) {
-                    bytes4 magic = abi.decode(out, (bytes4));
-                    return (magic == EIP1271_MAGIC);
-                } else {
-                    return false;
-                }
-            }
-        }
-    }
-
-    function channelIdOf(FixedPart memory fixedPart) internal pure returns (bytes32) {
-        bytes32 h = keccak256(abi.encode(fixedPart.chainId, fixedPart.participants, fixedPart.challengeDuration));
+    function ownedNpk(uint256 random) internal view returns (bytes32) {
+        address me = address(this);
+        bytes32 h = PoseidonT3.poseidon([bytes32(uint256(uint160(me))), bytes32(uint256(random))]);
         return h;
     }
 
-    function stateDigest(bytes32 channelId, VariablePart memory vp) internal pure returns (bytes32) {
+    function getChannelIdOf(FixedPart memory fixedPart) internal pure returns (bytes32) {
+        bytes32 h = keccak256(abi.encode(fixedPart.participants, fixedPart.channelNonce, fixedPart.appDefinition, fixedPart.challengeDuration));
+        return h;
+    }
+
+    function getChannelId(FixedPart memory fixedPart) external pure returns (bytes32) {
+        bytes32 r = getChannelIdOf(fixedPart);
+        return r;
+    }
+
+    function stateHashOf(bytes32 channelId, VariablePart memory vp) internal pure returns (bytes32) {
         bytes32 h = keccak256(abi.encode(channelId, vp.appData, vp.outcome, vp.turnNum, vp.isFinal));
         return h;
     }
 
-    function outcomeDigest(VariablePart memory vp) internal pure returns (bytes32) {
-        bytes32 h = keccak256(vp.outcome);
+    function outcomeHashOf(SingleAssetExit[] memory outcome) internal pure returns (bytes32) {
+        bytes32 h = keccak256(abi.encode(outcome));
         return h;
     }
 
     function fingerprintOf(bytes32 stateHash, bytes32 outcomeHash) internal pure returns (bytes32) {
         bytes32 h = keccak256(abi.encode(stateHash, outcomeHash));
         return h;
+    }
+
+    function recoverSignedBy(bytes32 digest, address[] memory participants, ChannelSignature[] memory sigs) internal view returns (uint256) {
+        uint256 signedBy = 0;
+        if (!((sigs.length <= 16))) revert tooManySigs();
+        for (uint256 sigIndex = 0; sigIndex < sigs.length; ++sigIndex) {
+            ChannelSignature memory sig = sigs[sigIndex];
+            uint256 matched = 0;
+            if (!((participants.length <= 16))) revert tooManyParticipants();
+            for (uint256 pIndex = 0; pIndex < participants.length; ++pIndex) {
+                address p = participants[pIndex];
+                address authedSigner = ecrecover(digest, sig.v, sig.r, sig.s);
+                (bool authedCallOk, bytes memory authedOut) = p.staticcall(abi.encodeWithSelector(bytes4(0x1626ba7e), digest, sig.raw));
+                bool authed = ((authedSigner == p) || (((p.code.length > 0) && authedCallOk) && ((authedOut.length >= 32) && (abi.decode(authedOut, (bytes4)) == bytes4(0x1626ba7e)))));
+                uint256 bit = (authed ? (uint256(1) << pIndex) : 0);
+                uint256 next = (matched | bit);
+                matched = next;
+            }
+            uint256 combined = (signedBy | matched);
+            signedBy = combined;
+        }
+        return signedBy;
+    }
+
+    function recoverVariablePart(bytes32 channelId, address[] memory participants, SignedVariablePart memory svp) internal view returns (RecoveredVariablePart memory) {
+        bytes32 sh = stateHashOf(channelId, svp.variablePart);
+        uint256 signedBy = recoverSignedBy(sh, participants, svp.sigs);
+        RecoveredVariablePart memory r = RecoveredVariablePart(svp.variablePart, signedBy);
+        return r;
+    }
+
+    function checkSupported(FixedPart memory fixedPart, bytes32 channelId, SignedVariablePart[] memory proof, SignedVariablePart memory candidate) internal view returns (bool) {
+        if (!((proof.length <= 3))) revert tooManyProofStates();
+        RecoveredVariablePart memory recoveredCandidate = recoverVariablePart(channelId, fixedPart.participants, candidate);
+        if ((proof.length == 0)) {
+            RecoveredVariablePart[] memory recoveredProof = new RecoveredVariablePart[](0);
+            (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x96444bcf), fixedPart, recoveredProof, recoveredCandidate));
+            if (ok) {
+                bool supported = abi.decode(out, (bool));
+                return supported;
+            } else {
+                return false;
+            }
+        } else {
+            if ((proof.length == 1)) {
+                if (!((0 < proof.length))) revert tooManyProofStates();
+                SignedVariablePart memory p0 = proof[0];
+                RecoveredVariablePart memory r0 = recoverVariablePart(channelId, fixedPart.participants, p0);
+                RecoveredVariablePart[] memory recoveredProof = new RecoveredVariablePart[](1);
+                recoveredProof[0] = r0;
+                (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x96444bcf), fixedPart, recoveredProof, recoveredCandidate));
+                if (ok) {
+                    bool supported = abi.decode(out, (bool));
+                    return supported;
+                } else {
+                    return false;
+                }
+            } else {
+                if ((proof.length == 2)) {
+                    if (!((0 < proof.length))) revert tooManyProofStates();
+                    SignedVariablePart memory p0 = proof[0];
+                    if (!((1 < proof.length))) revert tooManyProofStates();
+                    SignedVariablePart memory p1 = proof[1];
+                    RecoveredVariablePart memory r0 = recoverVariablePart(channelId, fixedPart.participants, p0);
+                    RecoveredVariablePart memory r1 = recoverVariablePart(channelId, fixedPart.participants, p1);
+                    RecoveredVariablePart[] memory recoveredProof = new RecoveredVariablePart[](2);
+                    recoveredProof[0] = r0;
+                    recoveredProof[1] = r1;
+                    (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x96444bcf), fixedPart, recoveredProof, recoveredCandidate));
+                    if (ok) {
+                        bool supported = abi.decode(out, (bool));
+                        return supported;
+                    } else {
+                        return false;
+                    }
+                } else {
+                    if (!((0 < proof.length))) revert tooManyProofStates();
+                    SignedVariablePart memory p0 = proof[0];
+                    if (!((1 < proof.length))) revert tooManyProofStates();
+                    SignedVariablePart memory p1 = proof[1];
+                    if (!((2 < proof.length))) revert tooManyProofStates();
+                    SignedVariablePart memory p2 = proof[2];
+                    RecoveredVariablePart memory r0 = recoverVariablePart(channelId, fixedPart.participants, p0);
+                    RecoveredVariablePart memory r1 = recoverVariablePart(channelId, fixedPart.participants, p1);
+                    RecoveredVariablePart memory r2 = recoverVariablePart(channelId, fixedPart.participants, p2);
+                    RecoveredVariablePart[] memory recoveredProof = new RecoveredVariablePart[](3);
+                    recoveredProof[0] = r0;
+                    recoveredProof[1] = r1;
+                    recoveredProof[2] = r2;
+                    (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x96444bcf), fixedPart, recoveredProof, recoveredCandidate));
+                    if (ok) {
+                        bool supported = abi.decode(out, (bool));
+                        return supported;
+                    } else {
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    function stateIsSupported(FixedPart memory fixedPart, bytes32 channelId, SignedVariablePart[] memory proof, SignedVariablePart memory candidate) external view returns (bool) {
+        bool r = checkSupported(fixedPart, channelId, proof, candidate);
+        return r;
     }
 
     function preimageOf(bytes32 commitment) internal view returns (CommitmentPreimage memory) {
@@ -217,21 +374,6 @@ contract AdjudicatorSol {
         return r;
     }
 
-    function depositBindingOf(bytes32 channelId, uint256 expectedHeld) internal pure returns (bytes32) {
-        bytes32 h = keccak256(abi.encode(channelId, expectedHeld));
-        return h;
-    }
-
-    function depositBinding(bytes32 channelId, uint256 expectedHeld) external pure returns (bytes32) {
-        bytes32 r = depositBindingOf(channelId, expectedHeld);
-        return r;
-    }
-
-    function transferBinding(bytes32 channelId, address asset, bytes32 currentHolding, uint256 remainder) internal pure returns (bytes32) {
-        bytes32 h = keccak256(abi.encode(channelId, asset, currentHolding, remainder));
-        return h;
-    }
-
     function heldValueOf(address asset, bytes32 channelId) internal view returns (uint256) {
         bytes32 commitment = holdings[asset][channelId];
         if ((uint256(commitment) == 0)) {
@@ -248,93 +390,107 @@ contract AdjudicatorSol {
         return r;
     }
 
-    function challenge(FixedPart memory fixedPart, uint256 largestTurnNum, VariablePart[] memory variableParts, ChannelSignature[] memory sigs, ChannelSignature memory challengerSig) external {
-        uint256 cid = block.chainid;
-        if (!((fixedPart.chainId == cid))) revert wrongChainId();
-        bytes32 channelId = channelIdOf(fixedPart);
+    function depositBindingOf(bytes32 channelId, uint256 expectedHeld) internal pure returns (bytes32) {
+        bytes32 h = keccak256(abi.encode(channelId, expectedHeld));
+        return h;
+    }
+
+    function depositBinding(bytes32 channelId, uint256 expectedHeld) external pure returns (bytes32) {
+        bytes32 r = depositBindingOf(channelId, expectedHeld);
+        return r;
+    }
+
+    function transferBindingOf(bytes32 channelId, address asset, bytes32 currentHolding, bytes32 outcomeHash, bytes32 stateHash) internal pure returns (bytes32) {
+        bytes32 h = keccak256(abi.encode(channelId, asset, currentHolding, outcomeHash, stateHash));
+        return h;
+    }
+
+    function reclaimBindingOf(bytes32 sourceChannelId, bytes32 targetChannelId, uint256 guaranteeAmount) internal pure returns (bytes32) {
+        bytes32 h = keccak256(abi.encode(sourceChannelId, targetChannelId, guaranteeAmount));
+        return h;
+    }
+
+    function challenge(FixedPart memory fixedPart, SignedVariablePart[] memory proof, SignedVariablePart memory candidate, ChannelSignature memory challengerSig) external {
+        bytes32 channelId = getChannelIdOf(fixedPart);
         ChannelStatus memory status = statusOf[channelId];
         uint256 t = block.timestamp;
-        if (!(!(((0 < status.finalizesAt) && (status.finalizesAt <= t))))) revert channelFinalized();
-        if (!((variableParts.length == 1))) revert notSingleState();
-        if (!((0 < variableParts.length))) revert notSingleState();
-        VariablePart memory candidate = variableParts[0];
-        if (!((candidate.turnNum == largestTurnNum))) revert turnNumMismatch();
-        if (!((status.turnNumRecord < largestTurnNum))) revert notIncreasing();
-        if (!((sigs.length == fixedPart.participants.length))) revert wrongSigCount();
-        bytes32 stateHash = stateDigest(channelId, candidate);
-        if (!((fixedPart.participants.length <= 16))) revert tooManyParticipants();
-        for (uint256 participantIndex = 0; participantIndex < fixedPart.participants.length; ++participantIndex) {
-            address participant = fixedPart.participants[participantIndex];
-            if (!((participantIndex < sigs.length))) revert wrongSigCount();
-            ChannelSignature memory sig = sigs[participantIndex];
-            bool authorized = isAuthorizedBy(stateHash, sig, participant);
-            if (!(authorized)) revert notAuthorized();
+        uint48 candidateTurnNum = candidate.variablePart.turnNum;
+        if ((status.finalizesAt == 0)) {
+            if (!((status.turnNumRecord <= candidateTurnNum))) revert wrongChannelMode();
+        } else {
+            if ((status.finalizesAt <= t)) {
+                revert wrongChannelMode();
+            } else {
+                if (!((status.turnNumRecord < candidateTurnNum))) revert wrongChannelMode();
+            }
         }
+        bool supported = checkSupported(fixedPart, channelId, proof, candidate);
+        if (!(supported)) revert notSupported();
+        bytes32 stateHash = stateHashOf(channelId, candidate.variablePart);
+        bytes32 challengeDigest = keccak256(abi.encode(stateHash, "forceMove"));
         bool foundChallenger = false;
         if (!((fixedPart.participants.length <= 16))) revert tooManyParticipants();
         for (uint256 participantIndex = 0; participantIndex < fixedPart.participants.length; ++participantIndex) {
             address participant = fixedPart.participants[participantIndex];
-            bool authorized = isAuthorizedBy(stateHash, challengerSig, participant);
-            bool next = (foundChallenger || authorized);
+            address authedSigner = ecrecover(challengeDigest, challengerSig.v, challengerSig.r, challengerSig.s);
+            (bool authedCallOk, bytes memory authedOut) = participant.staticcall(abi.encodeWithSelector(bytes4(0x1626ba7e), challengeDigest, challengerSig.raw));
+            bool authed = ((authedSigner == participant) || (((participant.code.length > 0) && authedCallOk) && ((authedOut.length >= 32) && (abi.decode(authedOut, (bytes4)) == bytes4(0x1626ba7e)))));
+            bool next = (foundChallenger || authed);
             foundChallenger = next;
         }
         if (!(foundChallenger)) revert challengerNotParticipant();
-        bytes32 outcomeHash = outcomeDigest(candidate);
+        bytes32 outcomeHash = outcomeHashOf(candidate.variablePart.outcome);
         bytes32 fp = fingerprintOf(stateHash, outcomeHash);
+        uint256 cd = fixedPart.challengeDuration;
         uint256 finalizesAt = 0;
-        unchecked { finalizesAt = (t + fixedPart.challengeDuration); }
+        unchecked { finalizesAt = (t + cd); }
         if (!((finalizesAt >= t))) revert arithmetic();
-        ChannelStatus memory newStatus = ChannelStatus(largestTurnNum, finalizesAt, fp);
+        ChannelStatus memory newStatus = ChannelStatus(candidateTurnNum, finalizesAt, fp);
         statusOf[channelId] = newStatus;
-        address challenger = msg.sender;
-        emit ChallengeRegistered(channelId, largestTurnNum, finalizesAt, challenger);
+        emit ChallengeRegistered(channelId, finalizesAt, proof, candidate);
     }
 
-    function checkpoint(FixedPart memory fixedPart, uint256 largestTurnNum, VariablePart[] memory variableParts, ChannelSignature[] memory sigs) external {
-        uint256 cid = block.chainid;
-        if (!((fixedPart.chainId == cid))) revert wrongChainId();
-        bytes32 channelId = channelIdOf(fixedPart);
+    function checkpoint(FixedPart memory fixedPart, SignedVariablePart[] memory proof, SignedVariablePart memory candidate) external {
+        bytes32 channelId = getChannelIdOf(fixedPart);
         ChannelStatus memory status = statusOf[channelId];
         uint256 t = block.timestamp;
-        if (!(!(((0 < status.finalizesAt) && (status.finalizesAt <= t))))) revert channelFinalized();
-        if (!((variableParts.length == 1))) revert notSingleState();
-        if (!((0 < variableParts.length))) revert notSingleState();
-        VariablePart memory candidate = variableParts[0];
-        if (!((candidate.turnNum == largestTurnNum))) revert turnNumMismatch();
-        if (!((status.turnNumRecord < largestTurnNum))) revert notIncreasing();
-        if (!((sigs.length == fixedPart.participants.length))) revert wrongSigCount();
-        bytes32 stateHash = stateDigest(channelId, candidate);
-        if (!((fixedPart.participants.length <= 16))) revert tooManyParticipants();
-        for (uint256 participantIndex = 0; participantIndex < fixedPart.participants.length; ++participantIndex) {
-            address participant = fixedPart.participants[participantIndex];
-            if (!((participantIndex < sigs.length))) revert wrongSigCount();
-            ChannelSignature memory sig = sigs[participantIndex];
-            bool authorized = isAuthorizedBy(stateHash, sig, participant);
-            if (!(authorized)) revert notAuthorized();
-        }
-        ChannelStatus memory newStatus = ChannelStatus(largestTurnNum, 0, 0);
+        if (!(!(((0 < status.finalizesAt) && (status.finalizesAt <= t))))) revert wrongChannelMode();
+        uint48 candidateTurnNum = candidate.variablePart.turnNum;
+        if (!((status.turnNumRecord < candidateTurnNum))) revert wrongChannelMode();
+        bool supported = checkSupported(fixedPart, channelId, proof, candidate);
+        if (!(supported)) revert notSupported();
+        bool wasChallenge = (0 < status.finalizesAt);
+        ChannelStatus memory newStatus = ChannelStatus(candidateTurnNum, 0, 0);
         statusOf[channelId] = newStatus;
-        emit ChallengeCleared(channelId, largestTurnNum);
+        if (wasChallenge) {
+            emit ChallengeCleared(channelId, candidateTurnNum);
+        } else {
+            emit Checkpointed(channelId, candidateTurnNum);
+        }
     }
 
-    function conclude(FixedPart memory fixedPart, VariablePart memory variablePart, ChannelSignature[] memory sigs) external {
-        uint256 cid = block.chainid;
-        if (!((fixedPart.chainId == cid))) revert wrongChainId();
-        if (!(variablePart.isFinal)) revert notFinalState();
-        bytes32 channelId = channelIdOf(fixedPart);
+    function conclude(FixedPart memory fixedPart, SignedVariablePart memory candidate) external {
+        if (!(candidate.variablePart.isFinal)) revert notFinalState();
+        bytes32 channelId = getChannelIdOf(fixedPart);
         ChannelStatus memory status = statusOf[channelId];
-        if (!((status.finalizesAt == 0))) revert channelFinalized();
-        if (!((sigs.length == fixedPart.participants.length))) revert wrongSigCount();
-        bytes32 stateHash = stateDigest(channelId, variablePart);
+        if (!((status.finalizesAt == 0))) revert wrongChannelMode();
+        bytes32 stateHash = stateHashOf(channelId, candidate.variablePart);
         if (!((fixedPart.participants.length <= 16))) revert tooManyParticipants();
         for (uint256 participantIndex = 0; participantIndex < fixedPart.participants.length; ++participantIndex) {
             address participant = fixedPart.participants[participantIndex];
-            if (!((participantIndex < sigs.length))) revert wrongSigCount();
-            ChannelSignature memory sig = sigs[participantIndex];
-            bool authorized = isAuthorizedBy(stateHash, sig, participant);
-            if (!(authorized)) revert notAuthorized();
+            bool authedBy = false;
+            if (!((candidate.sigs.length <= 16))) revert tooManySigs();
+            for (uint256 sigIndex = 0; sigIndex < candidate.sigs.length; ++sigIndex) {
+                ChannelSignature memory sig = candidate.sigs[sigIndex];
+                address authedSigner = ecrecover(stateHash, sig.v, sig.r, sig.s);
+                (bool authedCallOk, bytes memory authedOut) = participant.staticcall(abi.encodeWithSelector(bytes4(0x1626ba7e), stateHash, sig.raw));
+                bool authed = ((authedSigner == participant) || (((participant.code.length > 0) && authedCallOk) && ((authedOut.length >= 32) && (abi.decode(authedOut, (bytes4)) == bytes4(0x1626ba7e)))));
+                bool next = (authedBy || authed);
+                authedBy = next;
+            }
+            if (!(authedBy)) revert notUnanimous();
         }
-        bytes32 outcomeHash = outcomeDigest(variablePart);
+        bytes32 outcomeHash = outcomeHashOf(candidate.variablePart.outcome);
         bytes32 fp = fingerprintOf(stateHash, outcomeHash);
         uint256 t = block.timestamp;
         ChannelStatus memory newStatus = ChannelStatus(0, t, fp);
@@ -342,7 +498,7 @@ contract AdjudicatorSol {
         emit Concluded(channelId, t);
     }
 
-    function depositFromNote(bytes32 channelId, uint256 expectedHeld, Transaction[] memory transactions) external {
+    function depositFromNote(bytes32 channelId, uint256 expectedHeld, uint256 depositRandom, Transaction[] memory transactions) external {
         if (!((transactions.length == 1))) revert notSingleTransaction();
         if (!((0 < transactions.length))) revert notSingleTransaction();
         Transaction memory transaction = transactions[0];
@@ -354,15 +510,14 @@ contract AdjudicatorSol {
         if (!((0 < transaction.boundParams.publicOutputs.length))) revert noOutput();
         if (!((0 < transaction.boundParams.publicOutputs.length))) revert noOutput();
         CommitmentPreimage memory depositNote = transaction.boundParams.publicOutputs[0];
-        if (!((depositNote.npk == bytes32(uint256(uint160(me)))))) revert depositNoteNotAdjudicatorOwned();
+        bytes32 expectedNpk = ownedNpk(depositRandom);
+        if (!((depositNote.npk == expectedNpk))) revert depositNoteNotAdjudicatorOwned();
         if (!((depositNote.token.tokenType == TokenType.erc20))) revert notErc20();
         address asset = depositNote.token.tokenAddress;
         bool configured = isAssetOf(asset);
         if (!(configured)) revert assetNotConfigured();
         uint256 held = heldValueOf(asset, channelId);
         if (!((held == expectedHeld))) revert heldMismatch();
-        uint256 depositAmount = depositNote.value;
-        if (!((held < depositAmount))) revert depositNotPositive();
         uint256 lock = holdingsLock[channelId];
         if (!((lock == 0))) revert reentered();
         holdingsLock[channelId] = 1;
@@ -372,75 +527,279 @@ contract AdjudicatorSol {
         if (!((0 < transaction.commitments.length))) revert noOutput();
         bytes32 newCommitment = transaction.commitments[0];
         CommitmentPreimage memory preimage = preimageOf(newCommitment);
-        if (!((preimage.npk == bytes32(uint256(uint160(me)))))) revert collateralNotAdjudicatorOwned();
+        if (!((preimage.npk == expectedNpk))) revert collateralNotAdjudicatorOwned();
         if (!((preimage.token.tokenType == TokenType.erc20))) revert collateralNotErc20();
         if (!((preimage.token.tokenAddress == asset))) revert collateralWrongAsset();
+        uint256 depositVal = depositNote.value;
+        uint256 amount = 0;
+        unchecked { amount = (held + depositVal); }
+        if (!((amount >= held))) revert arithmetic();
         uint256 preimageValue = preimage.value;
-        if (!((preimageValue == depositAmount))) revert collateralValueMismatch();
+        if (!((preimageValue == amount))) revert collateralValueMismatch();
         holdings[asset][channelId] = newCommitment;
         holdingsLock[channelId] = 0;
-        emit Deposited(channelId, asset, depositAmount);
+        emit Deposited(channelId, asset, amount);
     }
 
-    function transfer(address asset, bytes32 channelId, bytes32 outcomeHash, bytes32 stateHash, SingleAssetExit memory exit, Transaction[] memory spendTx) external {
-        ChannelStatus memory status = statusOf[channelId];
-        if (!((0 < status.finalizesAt))) revert notFinalized();
+    function transfer(uint256 assetIndex, bytes32 fromChannelId, bytes memory outcomeBytes, bytes32 stateHash, uint256[] memory indices, uint256 remainderRandom, Transaction[] memory spendTx) external {
+        if (!((indices.length == 0))) revert indicesNotSupported();
+        ChannelStatus memory status = statusOf[fromChannelId];
         uint256 t = block.timestamp;
+        if (!((0 < status.finalizesAt))) revert notFinalized();
         if (!((status.finalizesAt <= t))) revert notFinalized();
-        bytes32 computedOutcomeHash = keccak256(abi.encode(exit));
-        if (!((outcomeHash == computedOutcomeHash))) revert outcomeMismatch();
+        bytes32 outcomeHash = keccak256(outcomeBytes);
         bytes32 fp = fingerprintOf(stateHash, outcomeHash);
         if (!((status.fingerprint == fp))) revert fingerprintMismatch();
-        if (!((exit.asset == asset))) revert wrongAsset();
-        bytes32 currentHolding = holdings[asset][channelId];
-        if (!(!((uint256(currentHolding) == 0)))) revert noHoldings();
-        uint256 lock = holdingsLock[channelId];
+        SingleAssetExit[] memory outcome = abi.decode(outcomeBytes, (SingleAssetExit[]));
+        if (!((assetIndex < outcome.length))) revert badAssetIndex();
+        if (!((assetIndex < outcome.length))) revert badAssetIndex();
+        SingleAssetExit memory exit = outcome[assetIndex];
+        address asset = exit.asset;
+        uint256 lock = holdingsLock[fromChannelId];
         if (!((lock == 0))) revert reentered();
-        holdingsLock[channelId] = 1;
-        uint256 held = heldValueOf(asset, channelId);
-        uint256 total = 0;
-        if (!((exit.allocations.length <= 16))) revert tooManyAllocations();
-        for (uint256 aIndex = 0; aIndex < exit.allocations.length; ++aIndex) {
-            Allocation memory a = exit.allocations[aIndex];
-            uint256 total2 = 0;
-            unchecked { total2 = (total + a.amount); }
-            if (!((total2 >= total))) revert arithmetic();
-            total = total2;
-        }
-        if (!((total <= held))) revert overAllocation();
-        if (!((total <= held))) revert arithmetic();
-        uint256 remainder = 0;
-        unchecked { remainder = (held - total); }
+        holdingsLock[fromChannelId] = 1;
+        uint256 held = heldValueOf(asset, fromChannelId);
+        address me = address(this);
         if (!((spendTx.length == 1))) revert notSingleTransaction();
         if (!((0 < spendTx.length))) revert notSingleTransaction();
         Transaction memory tx0 = spendTx[0];
-        address me = address(this);
-        if (!((tx0.boundParams.ownerField == bytes32(uint256(uint160(me)))))) revert notOwnedByAdjudicator();
-        if (!((tx0.boundParams.unshield == UnshieldType.none))) revert transferNotMint();
         if (!((tx0.boundParams.adaptContract == me))) revert wrongAdaptContract();
-        bytes32 binding = transferBinding(channelId, asset, currentHolding, remainder);
+        if (!((tx0.boundParams.unshield == UnshieldType.none))) revert transferNotMint();
+        bytes32 currentHolding = holdings[asset][fromChannelId];
+        bytes32 binding = transferBindingOf(fromChannelId, asset, currentHolding, outcomeHash, stateHash);
         if (!((tx0.boundParams.adaptParams == binding))) revert wrongAdaptParams();
-        if (!((tx0.nullifiers.length == 1))) revert wrongNullifiers();
-        if (!((0 < tx0.nullifiers.length))) revert wrongNullifiers();
-        bytes32 n0 = tx0.nullifiers[0];
-        if (!((n0 == currentHolding))) revert wrongNullifiers();
+        bytes32 expectedRemainderNpk = ownedNpk(remainderRandom);
+        TransferFoldState memory st = TransferFoldState(held, 0, 0);
+        if (!((exit.allocations.length <= 16))) revert tooManyAllocations();
+        for (uint256 aIndex = 0; aIndex < exit.allocations.length; ++aIndex) {
+            Allocation memory a = exit.allocations[aIndex];
+            uint256 afford = ((a.allocationType == GUARANTEE) ? 0 : ((a.amount <= st.surplus) ? a.amount : st.surplus));
+            if (!((afford == 0))) {
+                if (!((st.outIdx < tx0.boundParams.publicOutputs.length))) revert noOutput();
+                CommitmentPreimage memory outPreimage = tx0.boundParams.publicOutputs[st.outIdx];
+                if (!((outPreimage.npk == a.destination))) revert payoutWrongDestination();
+                if (!((outPreimage.token.tokenType == TokenType.erc20))) revert payoutNotErc20();
+                if (!((outPreimage.token.tokenAddress == asset))) revert payoutWrongAsset();
+                uint256 outVal = outPreimage.value;
+                if (!((outVal == afford))) revert payoutValueMismatch();
+            }
+            if (!((afford <= st.surplus))) revert arithmetic();
+            uint256 surplus2 = 0;
+            unchecked { surplus2 = (st.surplus - afford); }
+            uint256 total2 = 0;
+            unchecked { total2 = (st.totalPayouts + afford); }
+            if (!((total2 >= st.totalPayouts))) revert arithmetic();
+            uint256 outIdx2 = ((afford == 0) ? st.outIdx : (st.outIdx + 1));
+            TransferFoldState memory next = TransferFoldState(surplus2, total2, outIdx2);
+            st = next;
+        }
+        uint256 remainder = st.surplus;
+        if (!((remainder == 0))) {
+            if (!((st.outIdx < tx0.boundParams.publicOutputs.length))) revert noOutput();
+            CommitmentPreimage memory remainderOut = tx0.boundParams.publicOutputs[st.outIdx];
+            if (!((remainderOut.npk == expectedRemainderNpk))) revert remainderNotAdjudicatorOwned();
+            if (!((remainderOut.token.tokenType == TokenType.erc20))) revert remainderNotErc20();
+            if (!((remainderOut.token.tokenAddress == asset))) revert remainderWrongAsset();
+            uint256 remVal = remainderOut.value;
+            if (!((remVal == remainder))) revert remainderValueMismatch();
+            uint256 expectedCount = (st.outIdx + 1);
+            if (!((tx0.boundParams.publicOutputs.length == expectedCount))) revert payoutCountMismatch();
+        } else {
+            if (!((tx0.boundParams.publicOutputs.length == st.outIdx))) revert payoutCountMismatch();
+        }
         (bool outOk, bytes memory out) = poolAddr.call(abi.encodeWithSelector(bytes4(0x4b5d810b), spendTx));
         if (!outOk) revert poolCallFailed();
         if (!((out.length == 0))) revert poolCallFailed();
         if ((remainder == 0)) {
-            holdings[asset][channelId] = 0;
+            holdings[asset][fromChannelId] = 0;
         } else {
-            if (!((0 < tx0.commitments.length))) revert noOutput();
-            bytes32 newCommitment = tx0.commitments[0];
+            if (!((st.outIdx < tx0.commitments.length))) revert noOutput();
+            bytes32 newCommitment = tx0.commitments[st.outIdx];
             CommitmentPreimage memory preimage = preimageOf(newCommitment);
-            if (!((preimage.npk == bytes32(uint256(uint160(me)))))) revert remainderNotAdjudicatorOwned();
+            if (!((preimage.npk == expectedRemainderNpk))) revert remainderNotAdjudicatorOwned();
             if (!((preimage.token.tokenType == TokenType.erc20))) revert remainderNotErc20();
             if (!((preimage.token.tokenAddress == asset))) revert remainderWrongAsset();
-            uint256 remVal = preimage.value;
-            if (!((remVal == remainder))) revert remainderValueMismatch();
-            holdings[asset][channelId] = newCommitment;
+            uint256 remVal2 = preimage.value;
+            if (!((remVal2 == remainder))) revert remainderValueMismatch();
+            holdings[asset][fromChannelId] = newCommitment;
         }
-        holdingsLock[channelId] = 0;
-        emit AllocationUpdated(channelId, held);
+        holdingsLock[fromChannelId] = 0;
+        uint256 newHeld = heldValueOf(asset, fromChannelId);
+        emit AllocationUpdated(fromChannelId, asset, held, newHeld);
+    }
+
+    function reclaimTargetChecks(bytes32 targetChannelId, address asset, bytes32 targetStateHash, bytes memory targetOutcomeBytes, uint256 targetAssetIndex, uint256 guaranteeAmount) internal view returns (bool) {
+        uint256 t = block.timestamp;
+        ChannelStatus memory targetStatus = statusOf[targetChannelId];
+        if (!((0 < targetStatus.finalizesAt))) revert notFinalized();
+        if (!((targetStatus.finalizesAt <= t))) revert notFinalized();
+        bytes32 targetOutcomeHash = keccak256(targetOutcomeBytes);
+        bytes32 targetFp = fingerprintOf(targetStateHash, targetOutcomeHash);
+        if (!((targetStatus.fingerprint == targetFp))) revert fingerprintMismatch();
+        SingleAssetExit[] memory targetOutcome = abi.decode(targetOutcomeBytes, (SingleAssetExit[]));
+        if (!((targetAssetIndex < targetOutcome.length))) revert badAssetIndex();
+        if (!((targetAssetIndex < targetOutcome.length))) revert badAssetIndex();
+        SingleAssetExit memory targetExit = targetOutcome[targetAssetIndex];
+        if (!((targetExit.asset == asset))) revert targetAssetMismatch();
+        if (!((1 < targetExit.allocations.length))) revert badAssetIndex();
+        if (!((0 < targetExit.allocations.length))) revert badAssetIndex();
+        Allocation memory targetLeft = targetExit.allocations[0];
+        if (!((1 < targetExit.allocations.length))) revert badAssetIndex();
+        Allocation memory targetRight = targetExit.allocations[1];
+        uint256 totalReclaimed = 0;
+        unchecked { totalReclaimed = (targetLeft.amount + targetRight.amount); }
+        if (!((totalReclaimed >= targetLeft.amount))) revert arithmetic();
+        if (!((totalReclaimed == guaranteeAmount))) revert guaranteeAmountMismatch();
+        return true;
+    }
+
+    function reclaimTargetAmounts(bytes32 targetChannelId, address asset, uint256 targetAssetIndex, bytes memory targetOutcomeBytes) internal pure returns (Allocation[] memory) {
+        SingleAssetExit[] memory targetOutcome = abi.decode(targetOutcomeBytes, (SingleAssetExit[]));
+        if (!((targetAssetIndex < targetOutcome.length))) revert badAssetIndex();
+        SingleAssetExit memory targetExit = targetOutcome[targetAssetIndex];
+        return targetExit.allocations;
+    }
+
+    function reclaimChecks(ReclaimArgs memory args, bytes memory newSourceOutcomeBytes) internal view returns (ReclaimChecks memory) {
+        uint256 t = block.timestamp;
+        ChannelStatus memory sourceStatus = statusOf[args.sourceChannelId];
+        if (!((0 < sourceStatus.finalizesAt))) revert notFinalized();
+        if (!((sourceStatus.finalizesAt <= t))) revert notFinalized();
+        bytes32 sourceStateHash = stateHashOf(args.sourceChannelId, args.variablePart);
+        bytes32 sourceOutcomeHash = keccak256(args.sourceOutcomeBytes);
+        bytes32 sourceFp = fingerprintOf(sourceStateHash, sourceOutcomeHash);
+        if (!((sourceStatus.fingerprint == sourceFp))) revert fingerprintMismatch();
+        SingleAssetExit[] memory sourceOutcome = abi.decode(args.sourceOutcomeBytes, (SingleAssetExit[]));
+        if (!((args.sourceAssetIndex < sourceOutcome.length))) revert badAssetIndex();
+        if (!((args.sourceAssetIndex < sourceOutcome.length))) revert badAssetIndex();
+        SingleAssetExit memory sourceExit = sourceOutcome[args.sourceAssetIndex];
+        address asset = sourceExit.asset;
+        if (!((args.indexOfTargetInSource < sourceExit.allocations.length))) revert badAssetIndex();
+        if (!((args.indexOfTargetInSource < sourceExit.allocations.length))) revert badAssetIndex();
+        Allocation memory guarantee = sourceExit.allocations[args.indexOfTargetInSource];
+        if (!((guarantee.allocationType == GUARANTEE))) revert notGuarantee();
+        GuaranteeMetadata memory gmeta = abi.decode(guarantee.metadata, (GuaranteeMetadata));
+        bytes32 targetChannelId = guarantee.destination;
+        bool targetChecks = reclaimTargetChecks(targetChannelId, asset, args.targetStateHash, args.targetOutcomeBytes, args.targetAssetIndex, guarantee.amount);
+        targetChecks;
+        SingleAssetExit[] memory newSourceOutcome = abi.decode(newSourceOutcomeBytes, (SingleAssetExit[]));
+        if (!((args.sourceAssetIndex < newSourceOutcome.length))) revert badAssetIndex();
+        if (!((args.sourceAssetIndex < newSourceOutcome.length))) revert badAssetIndex();
+        SingleAssetExit memory newSourceExit = newSourceOutcome[args.sourceAssetIndex];
+        if (!((newSourceExit.asset == asset))) revert targetAssetMismatch();
+        if (!((sourceExit.allocations.length == (newSourceExit.allocations.length + 1)))) revert newOutcomeLengthMismatch();
+        bytes32 gleft = gmeta.left;
+        bytes32 gright = gmeta.right;
+        Allocation[] memory targetAmounts = reclaimTargetAmounts(targetChannelId, asset, args.targetAssetIndex, args.targetOutcomeBytes);
+        if (!((0 < targetAmounts.length))) revert badAssetIndex();
+        Allocation memory targetLeft = targetAmounts[0];
+        if (!((1 < targetAmounts.length))) revert badAssetIndex();
+        Allocation memory targetRight = targetAmounts[1];
+        ReclaimFoldState memory rst = ReclaimFoldState(0, false, false);
+        if (!((sourceExit.allocations.length <= 16))) revert tooManyAllocations();
+        for (uint256 oldIndex = 0; oldIndex < sourceExit.allocations.length; ++oldIndex) {
+            Allocation memory old = sourceExit.allocations[oldIndex];
+            bool isTarget = (oldIndex == args.indexOfTargetInSource);
+            bool bumpLeft = (!(isTarget) && (!(rst.foundLeft) && (old.destination == gleft)));
+            bool bumpRight = (!(isTarget) && (!(rst.foundRight) && (old.destination == gright)));
+            uint256 bumpedLeftAmount = 0;
+            unchecked { bumpedLeftAmount = (old.amount + targetLeft.amount); }
+            if (!((bumpedLeftAmount >= old.amount))) revert arithmetic();
+            uint256 bumpedRightAmount = 0;
+            unchecked { bumpedRightAmount = (old.amount + targetRight.amount); }
+            if (!((bumpedRightAmount >= old.amount))) revert arithmetic();
+            uint256 expectedAmount = (bumpLeft ? bumpedLeftAmount : (bumpRight ? bumpedRightAmount : old.amount));
+            if (!(isTarget)) {
+                if (!((rst.newIdx < newSourceExit.allocations.length))) revert newOutcomeMismatch();
+                Allocation memory newEntry = newSourceExit.allocations[rst.newIdx];
+                if (!((newEntry.destination == old.destination))) revert newOutcomeMismatch();
+                if (!((newEntry.amount == expectedAmount))) revert newOutcomeMismatch();
+                if (!((newEntry.allocationType == old.allocationType))) revert newOutcomeMismatch();
+            }
+            uint256 newIdx2 = (isTarget ? rst.newIdx : (rst.newIdx + 1));
+            bool foundLeft2 = (rst.foundLeft || bumpLeft);
+            bool foundRight2 = (rst.foundRight || bumpRight);
+            ReclaimFoldState memory next = ReclaimFoldState(newIdx2, foundLeft2, foundRight2);
+            rst = next;
+        }
+        if (!(rst.foundLeft)) revert notFoundLeft();
+        if (!(rst.foundRight)) revert notFoundRight();
+        bytes32 newOutcomeHash = keccak256(newSourceOutcomeBytes);
+        bytes32 newSourceFp = fingerprintOf(sourceStateHash, newOutcomeHash);
+        ReclaimChecks memory r = ReclaimChecks(asset, targetChannelId, guarantee.amount, newSourceFp);
+        return r;
+    }
+
+    function reclaimSettle(address asset, bytes32 sourceChannelId, bytes32 targetChannelId, uint256 guaranteeAmount, uint256 sourceRandom, uint256 targetRandom, Transaction[] memory spendTx) internal {
+        uint256 sourceHeld = heldValueOf(asset, sourceChannelId);
+        uint256 targetHeld = heldValueOf(asset, targetChannelId);
+        if (!((guaranteeAmount <= sourceHeld))) revert arithmetic();
+        uint256 newSourceHeld = 0;
+        unchecked { newSourceHeld = (sourceHeld - guaranteeAmount); }
+        uint256 newTargetHeld = 0;
+        unchecked { newTargetHeld = (targetHeld + guaranteeAmount); }
+        if (!((newTargetHeld >= targetHeld))) revert arithmetic();
+        address me = address(this);
+        if (!((spendTx.length == 1))) revert notSingleTransaction();
+        if (!((0 < spendTx.length))) revert notSingleTransaction();
+        Transaction memory tx0 = spendTx[0];
+        if (!((tx0.boundParams.adaptContract == me))) revert wrongAdaptContract();
+        if (!((tx0.boundParams.unshield == UnshieldType.none))) revert transferNotMint();
+        bytes32 binding = reclaimBindingOf(sourceChannelId, targetChannelId, guaranteeAmount);
+        if (!((tx0.boundParams.adaptParams == binding))) revert wrongAdaptParams();
+        bytes32 expectedSourceNpk = ownedNpk(sourceRandom);
+        bytes32 expectedTargetNpk = ownedNpk(targetRandom);
+        if (!((newSourceHeld == 0))) {
+            if (!((0 < tx0.boundParams.publicOutputs.length))) revert noOutput();
+            CommitmentPreimage memory sourceOut = tx0.boundParams.publicOutputs[0];
+            if (!((sourceOut.npk == expectedSourceNpk))) revert remainderNotAdjudicatorOwned();
+            if (!((sourceOut.token.tokenType == TokenType.erc20))) revert remainderNotErc20();
+            if (!((sourceOut.token.tokenAddress == asset))) revert remainderWrongAsset();
+            uint256 sourceOutVal = sourceOut.value;
+            if (!((sourceOutVal == newSourceHeld))) revert remainderValueMismatch();
+        }
+        uint256 targetOutIdx = ((newSourceHeld == 0) ? 0 : 1);
+        if (!((targetOutIdx < tx0.boundParams.publicOutputs.length))) revert noOutput();
+        CommitmentPreimage memory targetOut = tx0.boundParams.publicOutputs[targetOutIdx];
+        if (!((targetOut.npk == expectedTargetNpk))) revert remainderNotAdjudicatorOwned();
+        if (!((targetOut.token.tokenType == TokenType.erc20))) revert remainderNotErc20();
+        if (!((targetOut.token.tokenAddress == asset))) revert remainderWrongAsset();
+        uint256 targetOutVal = targetOut.value;
+        if (!((targetOutVal == newTargetHeld))) revert remainderValueMismatch();
+        uint256 expectedOutputCount = ((newSourceHeld == 0) ? 1 : 2);
+        if (!((tx0.boundParams.publicOutputs.length == expectedOutputCount))) revert payoutCountMismatch();
+        (bool outOk, bytes memory out) = poolAddr.call(abi.encodeWithSelector(bytes4(0x4b5d810b), spendTx));
+        if (!outOk) revert poolCallFailed();
+        if (!((out.length == 0))) revert poolCallFailed();
+        if ((newSourceHeld == 0)) {
+            holdings[asset][sourceChannelId] = 0;
+        } else {
+            if (!((0 < tx0.commitments.length))) revert noOutput();
+            bytes32 newSourceCommitment = tx0.commitments[0];
+            CommitmentPreimage memory sourcePreimage = preimageOf(newSourceCommitment);
+            if (!((sourcePreimage.npk == expectedSourceNpk))) revert remainderNotAdjudicatorOwned();
+            uint256 sourcePreimageVal = sourcePreimage.value;
+            if (!((sourcePreimageVal == newSourceHeld))) revert remainderValueMismatch();
+            holdings[asset][sourceChannelId] = newSourceCommitment;
+        }
+        if (!((targetOutIdx < tx0.commitments.length))) revert noOutput();
+        bytes32 newTargetCommitment = tx0.commitments[targetOutIdx];
+        CommitmentPreimage memory targetPreimage = preimageOf(newTargetCommitment);
+        if (!((targetPreimage.npk == expectedTargetNpk))) revert remainderNotAdjudicatorOwned();
+        uint256 targetPreimageVal = targetPreimage.value;
+        if (!((targetPreimageVal == newTargetHeld))) revert remainderValueMismatch();
+        holdings[asset][targetChannelId] = newTargetCommitment;
+    }
+
+    function reclaim(ReclaimArgs memory args, bytes memory newSourceOutcomeBytes, uint256 sourceRandom, uint256 targetRandom, Transaction[] memory spendTx) external {
+        ReclaimChecks memory checks = reclaimChecks(args, newSourceOutcomeBytes);
+        uint256 lock = holdingsLock[args.sourceChannelId];
+        if (!((lock == 0))) revert reentered();
+        holdingsLock[args.sourceChannelId] = 1;
+        ChannelStatus memory sourceStatus = statusOf[args.sourceChannelId];
+        statusOf[args.sourceChannelId] = ChannelStatus(sourceStatus.turnNumRecord, sourceStatus.finalizesAt, checks.newSourceFp);
+        reclaimSettle(checks.asset, args.sourceChannelId, checks.targetChannelId, checks.guaranteeAmount, sourceRandom, targetRandom, spendTx);
+        holdingsLock[args.sourceChannelId] = 0;
+        emit Reclaimed(args.sourceChannelId);
     }
 }

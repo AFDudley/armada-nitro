@@ -10,7 +10,6 @@ Usage:
 Cases (each mutates exactly one field of the all-adopt target):
     usdc-at-weth-address          usdc.proxy  = the already-deployed WETH address
     armada-at-no-code-address     armada.pool   = an address with no code on the fixturenet
-    armada-nitro-wrong-group-key  armada_nitro's groupKeyX/Y swapped (wrong coordinates)
     lido-wsteth-points-at-steth   lido.wstETH   = lido.stETH (points at stETH, not the real wstETH)
     unmutated-target              no field changed -- the CORRECT, fully-reconciled target
                                    (E13c refusal-arm evidence, arn-0a8: a negative-case
@@ -19,6 +18,11 @@ Cases (each mutates exactly one field of the all-adopt target):
                                    The reconciler is expected to SUCCEED on this case, so
                                    this tool's own exit code is non-zero -- it REFUSES to
                                    certify a negative case, because none occurred.)
+
+armada_nitro's own `armada-nitro-wrong-group-key` case is retired along with the module
+(Charter cutover: armada_nitro.py is deleted, superseded by armada_sol.py's Charter
+HubCustodianSol/AdjudicatorSol/ConsensusAppSol deploy, which supports only `deploy` mode --
+no adopt-mode group-key verification exists yet to exercise a negative case against).
 
 The tool:
   1. Ensures /src/stablecoin-evm exists (same run setup as E13b).
@@ -33,7 +37,6 @@ The tool:
 Prints a single-line JSON verdict to stdout:
     {"reconciler_exit_code": int, "stderr_names_usdc": bool,
      "stderr_names_postcondition": bool, "stderr_names_armada": bool,
-     "stderr_names_armada_nitro": bool, "stderr_names_group_key": bool,
      "stderr_names_lido": bool, "nonce_unchanged": bool}
 Exits 0 when the reconciler genuinely rejected the target (exit_code != 0) with an
 unchanged nonce -- a certified negative case. Exits non-zero otherwise, INCLUDING
@@ -59,13 +62,6 @@ _VERIFY_TOOL = _TOOLS_DIR / "verify_adopt_run.py"
 
 # Anvil account 0: the deployer (EOA, no contract code on the fixturenet).
 _NO_CODE_ADDRESS = "0x275f50342a1d25649c871a12633923f85f950b45"
-# Correct FROST group-key coordinates for the fixturenet's hub custodian, carried
-# from the E13a reference target (env/targets/fixturenet-adopt.json). The generated
-# target omits these optional fields (written only when the manifest records the
-# group-key scalar), so the wrong-group-key case injects them in swapped (wrong)
-# order: X holds the Y coordinate and Y holds the X coordinate.
-_GROUP_KEY_X_CORRECT = "0x4f6340cfdd930a6f54e730188e3071d150877fa664945fb6f18b56ce1c09"
-_GROUP_KEY_Y_CORRECT = "0x802a5e67c00a70d85b9a088eac7cf5b9fb46ac5c0b2bd7d1e189fac210f6b7ef"
 
 
 def _load_verify_tool() -> Any:
@@ -92,14 +88,6 @@ def _mutate_target(case: str, target: dict[str, Any]) -> None:
         target["usdc"]["adopt"]["proxy"] = target["weth"]["adopt"]["address"]
     elif case == "armada-at-no-code-address":
         target["armada"]["adopt"]["pool"] = _NO_CODE_ADDRESS
-    elif case == "armada-nitro-wrong-group-key":
-        # The generated target omits the optional groupKeyX/Y fields (they're only
-        # written when the manifest records the group-key scalar). Inject them in
-        # swapped (wrong) order: X holds the Y coordinate, Y holds the X coordinate.
-        # The reconciler's armada_nitro verify then fails on custodian.groupKeyX(),
-        # naming the group key as the failed check.
-        target["armada_nitro"]["adopt"]["groupKeyX"] = _GROUP_KEY_Y_CORRECT
-        target["armada_nitro"]["adopt"]["groupKeyY"] = _GROUP_KEY_X_CORRECT
     elif case == "lido-wsteth-points-at-steth":
         target["lido"]["adopt"]["wstETH"] = target["lido"]["adopt"]["stETH"]
     elif case == "unmutated-target":
@@ -108,8 +96,7 @@ def _mutate_target(case: str, target: dict[str, Any]) -> None:
         raise SystemExit(
             f"unknown case {case!r}; expected one of "
             "usdc-at-weth-address, armada-at-no-code-address, "
-            "armada-nitro-wrong-group-key, lido-wsteth-points-at-steth, "
-            "unmutated-target"
+            "lido-wsteth-points-at-steth, unmutated-target"
         )
 
 
@@ -123,8 +110,6 @@ def main(argv: list[str] | None = None) -> int:
                     "stderr_names_usdc": False,
                     "stderr_names_postcondition": False,
                     "stderr_names_armada": False,
-                    "stderr_names_armada_nitro": False,
-                    "stderr_names_group_key": False,
                     "stderr_names_lido": False,
                     "nonce_unchanged": False,
                     "error": "usage: adopt_negative_case.py <case>",
@@ -169,8 +154,6 @@ def main(argv: list[str] | None = None) -> int:
     # and the failed postcondition/check).
     stderr_names_usdc = "usdc" in stderr
     stderr_names_armada = "armada" in stderr
-    stderr_names_armada_nitro = "armada_nitro" in stderr
-    stderr_names_group_key = "groupKey" in stderr
     stderr_names_lido = "lido" in stderr
     # The reconciler prints `reconciler: FAILED: <module>: <postcondition>` on a
     # failed verify; a non-empty postcondition message means the failed check is
@@ -183,8 +166,6 @@ def main(argv: list[str] | None = None) -> int:
         "stderr_names_usdc": stderr_names_usdc,
         "stderr_names_postcondition": stderr_names_postcondition,
         "stderr_names_armada": stderr_names_armada,
-        "stderr_names_armada_nitro": stderr_names_armada_nitro,
-        "stderr_names_group_key": stderr_names_group_key,
         "stderr_names_lido": stderr_names_lido,
         "nonce_unchanged": nonce_before == nonce_after,
     }

@@ -141,7 +141,7 @@ def apply(ctx: Context, observed: dict[str, Any] | None) -> tuple[str, int]:
     liq_bonus_delta = cfg["liquidationBonus"] - 100_00
 
     # script/DeployMarket.s.sol's `vm.writeJson` does not create missing parent directories
-    # (mirrors armada_nitro.py's `deployments/`.mkdir workaround for Deploy.s.sol).
+    # (the same `deployments/`.mkdir workaround armada_sol.py's Charter deploy path needs).
     _REPORT_FILE.parent.mkdir(parents=True, exist_ok=True)
     if _REPORT_FILE.exists():
         _REPORT_FILE.unlink()

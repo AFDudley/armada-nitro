@@ -52,8 +52,9 @@ def main(argv: list[str] | None = None) -> int:
         adopt = target[module_name]["adopt"]
         for out_field, manifest_key, source_field in fields:
             if out_field not in adopt:
-                # A derived field (armada_nitro's groupKeyScalar -> groupKeyX/Y):
-                # not a straight carry-through, so not part of this conservation.
+                # A derived field (any out_field a module's _MODULE_OPTIONAL_FIELDS maps
+                # through a derivation, not a straight carry-through): not part of this
+                # conservation check.
                 continue
             source_value = manifest[manifest_key][source_field]
             flows.append(_enc(source_value))

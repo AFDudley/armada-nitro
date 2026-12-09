@@ -222,12 +222,12 @@ def test_hub_custodian_sol_vendored_and_runtime_verifies(ctx: Context, tmp_path:
 
 
 def test_adjudicator_sol_vendored_and_runtime_verifies(ctx: Context) -> None:
-    """env/armada-sol/AdjudicatorSol.sol is the REAL Charter-emitted, note-native channel
-    adjudicator (armada-laconic-mono @ d10e063492), vendored with its exact provenance
-    (adjudicator-sol-provenance.json). Deploys it directly (no libraries to link, unlike
-    HubCustodianSol/FROSTExternal) against a synthetic pool address and asset list through
-    `_deploy_charter_adjudicator`, then proves `_check_runtime` -- the same check `verify()` runs
-    in production -- passes against the live EVM bytecode."""
+    """env/armada-sol/AdjudicatorSol.sol is the REAL Charter-emitted, full-Nitro-parity,
+    note-native channel adjudicator (armada-laconic-mono @ dd7013359), vendored with its exact
+    provenance (adjudicator-sol-provenance.json). Deploys it (linked against a real PoseidonT3,
+    the full-Nitro-parity rebuild's `ownedNpk` libcall) against a synthetic pool address and
+    asset list through `_deploy_charter_adjudicator`, then proves `_check_runtime` -- the same
+    check `verify()` runs in production -- passes against the live EVM bytecode."""
     assert armada_sol._ADJUDICATOR_SOL_SOURCE.exists()
     assert armada_sol._ADJUDICATOR_SOL_PROVENANCE.exists()
 
@@ -235,8 +235,9 @@ def test_adjudicator_sol_vendored_and_runtime_verifies(ctx: Context) -> None:
     pool = _wallet.address(9)
     usdc = _wallet.address(10)
     other = _wallet.address(11)
+    poseidon_t3 = _deploy_poseidon(ctx, "PoseidonT3")
 
-    charter, gas_used = armada_sol._deploy_charter_adjudicator(ctx, pool, [usdc], prov)
+    charter, gas_used = armada_sol._deploy_charter_adjudicator(ctx, pool, [usdc], poseidon_t3, prov)
     assert gas_used > 0
     assert ctx.cast("code", charter["adjudicatorSol"]) != "0x"
     assert ctx.cast("call", charter["adjudicatorSol"], "pool()(address)").lower() == pool.lower()
@@ -247,7 +248,7 @@ def test_adjudicator_sol_vendored_and_runtime_verifies(ctx: Context) -> None:
         ctx,
         charter["adjudicatorSol"],
         prov,
-        link_addresses={},
+        link_addresses={"PoseidonT3": poseidon_t3},
         immutable_values={"pool": pool},
     )
 
@@ -257,7 +258,7 @@ def test_adjudicator_sol_vendored_and_runtime_verifies(ctx: Context) -> None:
             ctx,
             charter["adjudicatorSol"],
             prov,
-            link_addresses={},
+            link_addresses={"PoseidonT3": poseidon_t3},
             immutable_values={"pool": usdc},
         )
 

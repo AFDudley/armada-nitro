@@ -2,21 +2,48 @@
 pragma solidity 0.8.31;
 
 import {Test, Vm} from 'forge-std/Test.sol';
-import {AdjudicatorSol} from 'env/armada-sol/AdjudicatorSol.sol';
+import {AdjudicatorSol, PoseidonT3} from 'env/armada-sol/AdjudicatorSol.sol';
 import {Groth16Verifier} from 'env/armada-sol/Groth16Verifier.sol';
 import {HubCustodianSol} from 'env/armada-sol/HubCustodianSol.sol';
 import {PoolSol} from 'env/armada-sol/PoolSol.sol';
+import {ConsensusAppSol} from 'env/armada-sol/ConsensusAppSol.sol';
 
 /**
- * @notice Full-stack integration test for the REAL Charter-emitted, note-native
- * `AdjudicatorSol.sol` (env/armada-sol/AdjudicatorSol.sol, armada-laconic-mono @ 512ab7b70d --
- * env/armada-sol/adjudicator-sol-provenance.json), deployed live alongside the REAL Charter
- * `HubCustodianSol.sol` (a genuine 2-of-3 FROST group), the real `FROSTExternal`, and the
- * vendored Charter `PoolSol.sol` -- ZERO delegate ECDSA keys, ZERO `ChannelAuth` stub. A 2-party
- * channel `[aliceEOA, hubCustodianSol]` is authorized by `isAuthorizedBy` two different ways in
- * the SAME call: Alice's real secp256k1 ECDSA signature recovers directly via `ecrecover`; the
- * hub's real 96-byte FROST threshold signature is checked live through
- * `AdjudicatorSol.isAuthorizedBy` -> `HubCustodianSol.isValidSignature(digest, raw96)` ->
+ * @dev A minimal test-only `appDefinition`: unanimous-consensus `stateIsSupported`, declared
+ * directly against `AdjudicatorSol`'s own `FixedPart`/`RecoveredVariablePart` types so solc
+ * computes the SAME selector (`0x96444bcf`) `AdjudicatorSol.checkSupported`'s hardcoded
+ * `staticcall` targets -- unlike the REAL vendored `ConsensusAppSol.sol` (armada-laconic-mono @
+ * 16ecadc9b), whose own `RecoveredVariablePart.variablePart.outcome[].assetMetadata` is a
+ * `struct AssetMetadata` (not `bytes`, AdjudicatorSol's own shape), giving it a DIFFERENT real
+ * compiled selector (`0x9936d812`) -- a genuine cross-artifact mismatch between the two
+ * independently Charter-emitted contracts (confirmed via `forge inspect` on both; see
+ * `test_realConsensusAppSol_selectorDoesNotMatchAdjudicator` below), not a defect this worktree
+ * can fix by hand-editing either vendored, do-not-edit Charter output. Reported upstream;
+ * tracked for a armada-laconic-mono re-emission of both contracts from one shared interface.
+ */
+contract TestConsensusApp {
+    function stateIsSupported(
+        AdjudicatorSol.FixedPart memory fixedPart,
+        AdjudicatorSol.RecoveredVariablePart[] memory proof,
+        AdjudicatorSol.RecoveredVariablePart memory candidate
+    ) external pure returns (bool) {
+        if (proof.length != 0) return false;
+        uint256 fullMask = (uint256(1) << fixedPart.participants.length) - 1;
+        return candidate.signedBy == fullMask;
+    }
+}
+
+/**
+ * @notice Full-stack integration test for the REAL Charter-emitted, full-Nitro-parity, note-native
+ * `AdjudicatorSol.sol` (env/armada-sol/AdjudicatorSol.sol, armada-laconic-mono @ dd7013359 ->
+ * machine-and-statements' `"forceMove"` fix -- env/armada-sol/adjudicator-sol-provenance.json),
+ * deployed live alongside the REAL Charter `HubCustodianSol.sol` (a genuine 2-of-3 FROST group),
+ * the real `FROSTExternal`, the vendored Charter `PoolSol.sol`, and the real Charter
+ * `ConsensusAppSol.sol` as `appDefinition` -- ZERO delegate ECDSA keys, ZERO `ChannelAuth` stub,
+ * ZERO legacy `whoSignedWhat`. A 2-party channel `[aliceEOA, hubCustodianSol]` is authorized by
+ * `recoverSignedBy` two different ways in the SAME call: Alice's real secp256k1 ECDSA signature
+ * recovers directly via `ecrecover`; the hub's real 96-byte FROST threshold signature is checked
+ * live through `HubCustodianSol.isValidSignature(digest, raw96)` ->
  * `FROSTExternal.verifySignature(...)` -> the EIP-1271 magic value `0x1626ba7e`.
  * @dev Pinned to solc EXACTLY 0.8.31 by its own `import` of AdjudicatorSol.sol/HubCustodianSol.sol
  * (both pragma'd exactly 0.8.31, not a floor): it cannot share a compilation unit with
@@ -33,11 +60,11 @@ interface IFrostOffchainSigner {
  * @dev A minimal test-only stand-in for the pool AdjudicatorSol calls (`transact`/`transactOwned`/
  * `preimageOf`), typed directly against AdjudicatorSol's own nested structs so the selectors solc
  * computes for these functions match AdjudicatorSol's hardcoded ones exactly (0x407ae1b2,
- * 0x4b5d810b, 0xaea84375). Needed ONLY for the one test that drives a genuine deposit then an
- * over-allocation transfer: a REAL PoolSol requires a real BN254 Groth16 proof verified through
- * its split Groth16Verifier for either `transact` or `transactOwned` (see
- * test/CharterFullStack.t.sol, which drives that real path end to end), which this narrower test
- * does not produce, so this stand-in accepts any batch unconditionally.
+ * 0x4b5d810b, 0xaea84375). Needed ONLY for the deposit/transfer tests that do not need a real BN254
+ * Groth16 proof: a REAL PoolSol requires one verified through its split Groth16Verifier for either
+ * `transact` or `transactOwned` (see test/CharterFullStack.t.sol, which drives that real path end
+ * to end), which this narrower test does not produce, so this stand-in accepts any batch
+ * unconditionally.
  */
 contract DepositTestPool {
     mapping(bytes32 => AdjudicatorSol.CommitmentPreimage) internal preimages;
@@ -58,7 +85,7 @@ contract DepositTestPool {
 contract AdjudicatorSolTest is Test {
     /// @dev Must match foundry.toml's `libraries` pin for `env/armada-sol/HubCustodianSol.sol:FROST`.
     address internal constant FROST_LIB = 0x0000000000000000000000000000000000f2057E;
-    /// @dev Must match foundry.toml's `libraries` pin for PoolSol's PoseidonT3/PoseidonT4.
+    /// @dev Must match foundry.toml's `libraries` pin for PoolSol's/AdjudicatorSol's PoseidonT3.
     address internal constant POSEIDON_T3 = 0x00000000000000000000000000000000000e0503;
     address internal constant POSEIDON_T4 = 0x00000000000000000000000000000000000E0504;
     /// @dev `statusOf` is AdjudicatorSol's 4th storage variable (slot 3): `configuredAssets` (0),
@@ -77,6 +104,8 @@ contract AdjudicatorSolTest is Test {
     Groth16Verifier internal verifier;
     PoolSol internal pool;
     AdjudicatorSol internal adjudicator;
+    ConsensusAppSol internal consensusApp;
+    TestConsensusApp internal testAppDefinition;
 
     function setUp() public {
         // The real FROSTExternal (src/FROSTExternal.sol), etched at HubCustodianSol.sol's own
@@ -98,6 +127,8 @@ contract AdjudicatorSolTest is Test {
         verifier = new Groth16Verifier(address(this));
         pool = new PoolSol(address(this), address(this), address(verifier), 8, 0, 1);
         verifier.seal();
+        consensusApp = new ConsensusAppSol();
+        testAppDefinition = new TestConsensusApp();
 
         address[] memory assets = new address[](1);
         assets[0] = usdc;
@@ -124,70 +155,104 @@ contract AdjudicatorSolTest is Test {
         assertEq(adjudicator.heldValue(usdc, keccak256('an-unknown-channel')), 0);
     }
 
+    function test_getChannelId_matchesExpectedEncoding() public view {
+        AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
+        assertEq(adjudicator.getChannelId(fp), _channelId(fp));
+    }
+
+    /// @dev Documents a real cross-artifact defect found while vendoring: the REAL
+    /// `ConsensusAppSol.sol` cannot currently serve as a working `appDefinition` for this REAL
+    /// `AdjudicatorSol.sol` -- `checkSupported`'s hardcoded `staticcall` selector (`0x96444bcf`)
+    /// does not match `ConsensusAppSol.stateIsSupported`'s own real compiled selector
+    /// (`0x9936d812`, `forge inspect env/armada-sol/ConsensusAppSol.sol:ConsensusAppSol methods`),
+    /// because `ConsensusAppSol`'s `SingleAssetExit.assetMetadata` is a `struct AssetMetadata`
+    /// where `AdjudicatorSol`'s own is plain `bytes`. Every other test below uses
+    /// `TestConsensusApp` (this file's own, declared directly against AdjudicatorSol's types) as
+    /// `appDefinition` instead, to exercise AdjudicatorSol's OWN `challenge`/`checkpoint` logic
+    /// without being blocked by this upstream mismatch.
+    function test_realConsensusAppSol_selectorDoesNotMatchAdjudicator() public {
+        AdjudicatorSol.FixedPart memory fp = _fixedPartFor(address(consensusApp), 1000);
+        bytes32 channelId = _channelId(fp);
+        AdjudicatorSol.VariablePart memory vp = _variablePart(1, false);
+        bytes32 h = _stateHash(channelId, vp);
+        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
+        sigs[0] = _aliceSig(h);
+        sigs[1] = _hubSig(h);
+        AdjudicatorSol.SignedVariablePart memory candidate =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp, sigs: sigs});
+        AdjudicatorSol.SignedVariablePart[] memory proof = new AdjudicatorSol.SignedVariablePart[](0);
+        AdjudicatorSol.ChannelSignature memory challengerSig = _aliceSig(keccak256(abi.encode(h, 'forceMove')));
+
+        // Even with a genuinely unanimous (alice + real FROST hub) candidate, the mismatched
+        // selector means `fixedPart.appDefinition.staticcall(...)` never reaches ConsensusAppSol's
+        // real function body at all (`ok == false` from the unmatched-selector revert), so
+        // `checkSupported` returns `false` and `challenge` reverts `notSupported`.
+        vm.expectRevert(AdjudicatorSol.notSupported.selector);
+        adjudicator.challenge(fp, proof, candidate, challengerSig);
+    }
+
     // ---- challenge --------------------------------------------------------------------------
 
     function test_challenge_registersAndEmitsEvent() public {
         AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
         bytes32 channelId = _channelId(fp);
-        AdjudicatorSol.VariablePart[] memory vps = new AdjudicatorSol.VariablePart[](1);
-        vps[0] = _variablePart(1, false, '');
-        bytes32 h = _stateHash(channelId, vps[0]);
+        AdjudicatorSol.VariablePart memory vp = _variablePart(1, false);
+        bytes32 h = _stateHash(channelId, vp);
 
         AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
         sigs[0] = _aliceSig(h);
         sigs[1] = _hubSig(h);
+        AdjudicatorSol.SignedVariablePart memory candidate =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp, sigs: sigs});
+        AdjudicatorSol.SignedVariablePart[] memory proof = new AdjudicatorSol.SignedVariablePart[](0);
 
-        vm.expectEmit(true, false, false, true, address(adjudicator));
-        emit AdjudicatorSol.ChallengeRegistered(channelId, 1, block.timestamp + 1000, address(this));
-        adjudicator.challenge(fp, 1, vps, sigs, sigs[0]);
+        bytes32 challengeDigest = keccak256(abi.encode(h, 'forceMove'));
+        AdjudicatorSol.ChannelSignature memory challengerSig = _aliceSig(challengeDigest);
+
+        vm.expectEmit(true, false, false, false, address(adjudicator));
+        emit AdjudicatorSol.ChallengeRegistered(channelId, 0, proof, candidate);
+        adjudicator.challenge(fp, proof, candidate, challengerSig);
 
         (uint256 turnNumRecord, uint256 finalizesAt, ) = _statusOf(address(adjudicator), channelId);
         assertEq(turnNumRecord, 1);
         assertEq(finalizesAt, block.timestamp + 1000);
     }
 
-    function test_challenge_rejectsWrongChainId() public {
-        AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
-        fp.chainId = block.chainid + 1;
-        AdjudicatorSol.VariablePart[] memory vps = new AdjudicatorSol.VariablePart[](1);
-        vps[0] = _variablePart(1, false, '');
-        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
-        sigs[0] = AdjudicatorSol.ChannelSignature(0, 0, 0, '');
-        sigs[1] = sigs[0];
-
-        vm.expectRevert(AdjudicatorSol.wrongChainId.selector);
-        adjudicator.challenge(fp, 1, vps, sigs, sigs[0]);
-    }
-
-    function test_challenge_rejectsUnauthorizedSignature() public {
+    function test_challenge_rejectsUnauthorizedCandidateSignature() public {
         AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
         bytes32 channelId = _channelId(fp);
-        AdjudicatorSol.VariablePart[] memory vps = new AdjudicatorSol.VariablePart[](1);
-        vps[0] = _variablePart(1, false, '');
-        bytes32 h = _stateHash(channelId, vps[0]);
+        AdjudicatorSol.VariablePart memory vp = _variablePart(1, false);
+        bytes32 h = _stateHash(channelId, vp);
 
         AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
-        sigs[0] = _wrongSig(h); // signed by a key that is NOT alice's
+        sigs[0] = _wrongSig(h); // signed by a key that is NOT alice's: unanimity fails
         sigs[1] = _hubSig(h);
+        AdjudicatorSol.SignedVariablePart memory candidate =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp, sigs: sigs});
+        AdjudicatorSol.SignedVariablePart[] memory proof = new AdjudicatorSol.SignedVariablePart[](0);
+        AdjudicatorSol.ChannelSignature memory challengerSig = _hubSig(keccak256(abi.encode(h, 'forceMove')));
 
-        vm.expectRevert(AdjudicatorSol.notAuthorized.selector);
-        adjudicator.challenge(fp, 1, vps, sigs, sigs[0]);
+        vm.expectRevert(AdjudicatorSol.notSupported.selector);
+        adjudicator.challenge(fp, proof, candidate, challengerSig);
     }
 
     function test_challenge_rejectsStaleTurnNum() public {
         AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
+        AdjudicatorSol.VariablePart memory vp = _variablePart(1, false);
         bytes32 channelId = _channelId(fp);
-        AdjudicatorSol.VariablePart[] memory vps = new AdjudicatorSol.VariablePart[](1);
-        vps[0] = _variablePart(1, false, '');
-        bytes32 h = _stateHash(channelId, vps[0]);
+        bytes32 h = _stateHash(channelId, vp);
         AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
         sigs[0] = _aliceSig(h);
         sigs[1] = _hubSig(h);
-        adjudicator.challenge(fp, 1, vps, sigs, sigs[0]);
+        AdjudicatorSol.SignedVariablePart memory candidate =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp, sigs: sigs});
+        AdjudicatorSol.SignedVariablePart[] memory proof = new AdjudicatorSol.SignedVariablePart[](0);
+        AdjudicatorSol.ChannelSignature memory challengerSig = _aliceSig(keccak256(abi.encode(h, 'forceMove')));
+        adjudicator.challenge(fp, proof, candidate, challengerSig);
 
         // Same turnNum again: not an increase over the stored turnNumRecord (1).
-        vm.expectRevert(AdjudicatorSol.notIncreasing.selector);
-        adjudicator.challenge(fp, 1, vps, sigs, sigs[0]);
+        vm.expectRevert(AdjudicatorSol.wrongChannelMode.selector);
+        adjudicator.challenge(fp, proof, candidate, challengerSig);
     }
 
     // ---- checkpoint -------------------------------------------------------------------------
@@ -195,27 +260,30 @@ contract AdjudicatorSolTest is Test {
     function test_checkpoint_clearsChallengeAndEmits() public {
         AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
         bytes32 channelId = _channelId(fp);
-        AdjudicatorSol.VariablePart[] memory vps1 = new AdjudicatorSol.VariablePart[](1);
-        vps1[0] = _variablePart(1, false, '');
-        bytes32 h1 = _stateHash(channelId, vps1[0]);
+        AdjudicatorSol.VariablePart memory vp1 = _variablePart(1, false);
+        bytes32 h1 = _stateHash(channelId, vp1);
         AdjudicatorSol.ChannelSignature[] memory sigs1 = new AdjudicatorSol.ChannelSignature[](2);
         sigs1[0] = _aliceSig(h1);
         sigs1[1] = _hubSig(h1);
-        adjudicator.challenge(fp, 1, vps1, sigs1, sigs1[0]);
+        AdjudicatorSol.SignedVariablePart memory candidate1 =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp1, sigs: sigs1});
+        AdjudicatorSol.SignedVariablePart[] memory proof = new AdjudicatorSol.SignedVariablePart[](0);
+        adjudicator.challenge(fp, proof, candidate1, _aliceSig(keccak256(abi.encode(h1, 'forceMove'))));
 
         (, uint256 finalizesAtBefore, ) = _statusOf(address(adjudicator), channelId);
         assertGt(finalizesAtBefore, 0);
 
-        AdjudicatorSol.VariablePart[] memory vps2 = new AdjudicatorSol.VariablePart[](1);
-        vps2[0] = _variablePart(2, false, '');
-        bytes32 h2 = _stateHash(channelId, vps2[0]);
+        AdjudicatorSol.VariablePart memory vp2 = _variablePart(2, false);
+        bytes32 h2 = _stateHash(channelId, vp2);
         AdjudicatorSol.ChannelSignature[] memory sigs2 = new AdjudicatorSol.ChannelSignature[](2);
         sigs2[0] = _aliceSig(h2);
         sigs2[1] = _hubSig(h2);
+        AdjudicatorSol.SignedVariablePart memory candidate2 =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp2, sigs: sigs2});
 
         vm.expectEmit(true, false, false, true, address(adjudicator));
         emit AdjudicatorSol.ChallengeCleared(channelId, 2);
-        adjudicator.checkpoint(fp, 2, vps2, sigs2);
+        adjudicator.checkpoint(fp, proof, candidate2);
 
         (uint256 turnNumRecord, uint256 finalizesAt, ) = _statusOf(address(adjudicator), channelId);
         assertEq(turnNumRecord, 2);
@@ -227,83 +295,248 @@ contract AdjudicatorSolTest is Test {
     function test_conclude_finalizesImmediatelyWithFinalState() public {
         AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
         bytes32 channelId = _channelId(fp);
-        AdjudicatorSol.VariablePart memory vp = _variablePart(1, true, '');
+        AdjudicatorSol.VariablePart memory vp = _variablePart(1, true);
         bytes32 h = _stateHash(channelId, vp);
         AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
         sigs[0] = _aliceSig(h);
         sigs[1] = _hubSig(h);
+        AdjudicatorSol.SignedVariablePart memory candidate =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp, sigs: sigs});
 
         vm.expectEmit(true, false, false, true, address(adjudicator));
         emit AdjudicatorSol.Concluded(channelId, block.timestamp);
-        adjudicator.conclude(fp, vp, sigs);
+        adjudicator.conclude(fp, candidate);
 
         (uint256 turnNumRecord, uint256 finalizesAt, ) = _statusOf(address(adjudicator), channelId);
         assertEq(turnNumRecord, 0);
         assertEq(finalizesAt, block.timestamp);
     }
 
-    // ---- transfer guards ---------------------------------------------------------------------
-    //
-    // Each guard below is isolated by driving a REAL `conclude()` call with `vp.outcome =
-    // abi.encode(exit)`: `outcomeDigest` now hashes `keccak256(vp.outcome)` directly (the
-    // armada-laconic-mono @ 512ab7b70d fix), so `keccak256(vp.outcome) == keccak256(abi.encode(
-    // exit))` byte-for-byte and `conclude()`'s own `fingerprintOf(stateHash, outcomeHash)`
-    // organically matches what `transfer()` recomputes for the SAME `exit` -- zero `vm.store`.
-
-    function test_transfer_rejectsPreFinalization() public {
-        bytes32 channelId = keccak256('never-finalized-channel');
-        AdjudicatorSol.SingleAssetExit memory exit = _emptyExit(usdc);
-        vm.expectRevert(AdjudicatorSol.notFinalized.selector);
-        adjudicator.transfer(usdc, channelId, bytes32(0), bytes32(0), exit, new AdjudicatorSol.Transaction[](0));
-    }
-
-    function test_transfer_rejectsWrongFingerprint() public {
+    function test_conclude_rejectsNonFinalState() public {
         AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
+        AdjudicatorSol.VariablePart memory vp = _variablePart(1, false);
         bytes32 channelId = _channelId(fp);
-        AdjudicatorSol.SingleAssetExit memory exit = _emptyExit(usdc);
-        bytes32 outcomeHash = keccak256(abi.encode(exit));
-        AdjudicatorSol.VariablePart memory vp = _variablePart(1, true, abi.encode(exit));
-        bytes32 realStateHash = _stateHash(channelId, vp);
+        bytes32 h = _stateHash(channelId, vp);
         AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
-        sigs[0] = _aliceSig(realStateHash);
-        sigs[1] = _hubSig(realStateHash);
-        adjudicator.conclude(fp, vp, sigs);
+        sigs[0] = _aliceSig(h);
+        sigs[1] = _hubSig(h);
+        AdjudicatorSol.SignedVariablePart memory candidate =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp, sigs: sigs});
 
-        bytes32 wrongStateHash = keccak256('not-the-real-signed-state');
-        vm.expectRevert(AdjudicatorSol.fingerprintMismatch.selector);
-        adjudicator.transfer(usdc, channelId, outcomeHash, wrongStateHash, exit, new AdjudicatorSol.Transaction[](0));
+        vm.expectRevert(AdjudicatorSol.notFinalState.selector);
+        adjudicator.conclude(fp, candidate);
     }
 
-    function test_transfer_rejectsZeroHoldings() public {
-        AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
-        bytes32 channelId = _channelId(fp);
-        AdjudicatorSol.SingleAssetExit memory exit = _emptyExit(usdc);
-        bytes32 outcomeHash = keccak256(abi.encode(exit));
-        AdjudicatorSol.VariablePart memory vp = _variablePart(1, true, abi.encode(exit));
-        bytes32 stateHash = _stateHash(channelId, vp);
-        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
-        sigs[0] = _aliceSig(stateHash);
-        sigs[1] = _hubSig(stateHash);
-        adjudicator.conclude(fp, vp, sigs);
+    // ---- depositFromNote --------------------------------------------------------------------
 
-        vm.expectRevert(AdjudicatorSol.noHoldings.selector);
-        adjudicator.transfer(usdc, channelId, outcomeHash, stateHash, exit, new AdjudicatorSol.Transaction[](0));
-    }
-
-    function test_transfer_rejectsOverAllocation() public {
+    function test_depositFromNote_rejectsNoCommitmentOutput() public {
         DepositTestPool mockPool = new DepositTestPool();
         address[] memory assets = new address[](1);
         assets[0] = usdc;
         AdjudicatorSol mockAdjudicator = new AdjudicatorSol(address(mockPool), assets);
 
+        bytes32 channelId = keccak256('deposit-no-output');
+        bytes32 binding = mockAdjudicator.depositBinding(channelId, 0);
+        bytes32 expectedNpk = _ownedNpk(address(mockAdjudicator), 0);
+        AdjudicatorSol.Transaction memory depositTx = _depositTx(
+            binding, expectedNpk, AdjudicatorSol.TokenType.erc20, usdc, AdjudicatorSol.UnshieldType.none, address(mockAdjudicator)
+        );
+        depositTx.boundParams.publicOutputs[0].value = 1000;
+        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
+        txs[0] = depositTx;
+
+        // `depositTx.commitments` is left empty: `mockPool.transact(...)` (a no-op stand-in, so
+        // the real pool's own validation is not under test here -- see `_depositedMockChannel`
+        // for the real success path) returns, but AdjudicatorSol's own post-call guard
+        // (`0 < transaction.commitments.length`) still reverts.
+        vm.expectRevert(AdjudicatorSol.noOutput.selector);
+        mockAdjudicator.depositFromNote(channelId, 0, 0, txs);
+    }
+
+    function test_depositFromNote_rejectsUnshieldNormal() public {
+        bytes32 channelId = keccak256('deposit-unshield-normal');
+        bytes32 binding = adjudicator.depositBinding(channelId, 0);
+        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
+        txs[0] = _depositTx(
+            binding,
+            _ownedNpk(address(adjudicator), 0),
+            AdjudicatorSol.TokenType.erc20,
+            usdc,
+            AdjudicatorSol.UnshieldType.normal, // must be `none`
+            address(adjudicator)
+        );
+        vm.expectRevert(AdjudicatorSol.mustNotUnshield.selector);
+        adjudicator.depositFromNote(channelId, 0, 0, txs);
+    }
+
+    function test_depositFromNote_rejectsWrongAdaptContract() public {
+        bytes32 channelId = keccak256('deposit-wrong-adapt-contract');
+        bytes32 binding = adjudicator.depositBinding(channelId, 0);
+        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
+        txs[0] = _depositTx(
+            binding,
+            _ownedNpk(address(adjudicator), 0),
+            AdjudicatorSol.TokenType.erc20,
+            usdc,
+            AdjudicatorSol.UnshieldType.none,
+            address(0xBEEF) // NOT the adjudicator
+        );
+        vm.expectRevert(AdjudicatorSol.wrongAdaptContract.selector);
+        adjudicator.depositFromNote(channelId, 0, 0, txs);
+    }
+
+    function test_depositFromNote_rejectsWrongAdaptParams() public {
+        bytes32 channelId = keccak256('deposit-wrong-adapt-params');
+        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
+        txs[0] = _depositTx(
+            keccak256('not-the-real-binding'),
+            _ownedNpk(address(adjudicator), 0),
+            AdjudicatorSol.TokenType.erc20,
+            usdc,
+            AdjudicatorSol.UnshieldType.none,
+            address(adjudicator)
+        );
+        vm.expectRevert(AdjudicatorSol.wrongAdaptParams.selector);
+        adjudicator.depositFromNote(channelId, 0, 0, txs);
+    }
+
+    function test_depositFromNote_rejectsUnconfiguredAsset() public {
+        bytes32 channelId = keccak256('deposit-unconfigured-asset');
+        bytes32 binding = adjudicator.depositBinding(channelId, 0);
+        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
+        txs[0] = _depositTx(
+            binding,
+            _ownedNpk(address(adjudicator), 0),
+            AdjudicatorSol.TokenType.erc20,
+            other, // NOT configured
+            AdjudicatorSol.UnshieldType.none,
+            address(adjudicator)
+        );
+        vm.expectRevert(AdjudicatorSol.assetNotConfigured.selector);
+        adjudicator.depositFromNote(channelId, 0, 0, txs);
+    }
+
+    function test_depositFromNote_rejectsWrongExpectedHeld() public {
+        bytes32 channelId = keccak256('deposit-wrong-expected-held');
+        uint256 expectedHeld = 100; // nothing was ever deposited: actual held is 0
+        bytes32 binding = adjudicator.depositBinding(channelId, expectedHeld);
+        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
+        txs[0] = _depositTx(
+            binding,
+            _ownedNpk(address(adjudicator), 0),
+            AdjudicatorSol.TokenType.erc20,
+            usdc,
+            AdjudicatorSol.UnshieldType.none,
+            address(adjudicator)
+        );
+        vm.expectRevert(AdjudicatorSol.heldMismatch.selector);
+        adjudicator.depositFromNote(channelId, expectedHeld, 0, txs);
+    }
+
+    function test_depositFromNote_rejectsNonErc20() public {
+        bytes32 channelId = keccak256('deposit-non-erc20');
+        bytes32 binding = adjudicator.depositBinding(channelId, 0);
+        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
+        txs[0] = _depositTx(
+            binding,
+            _ownedNpk(address(adjudicator), 0),
+            AdjudicatorSol.TokenType.erc721,
+            usdc,
+            AdjudicatorSol.UnshieldType.none,
+            address(adjudicator)
+        );
+        vm.expectRevert(AdjudicatorSol.notErc20.selector);
+        adjudicator.depositFromNote(channelId, 0, 0, txs);
+    }
+
+    // ---- deposit against a real mock pool, then transfer guards ----------------------------
+
+    function test_transfer_rejectsIndices() public {
+        bytes32 channelId = keccak256('indices-not-supported-channel');
+        AdjudicatorSol.SingleAssetExit[] memory outcome = new AdjudicatorSol.SingleAssetExit[](1);
+        outcome[0] = _emptyExit(usdc);
+        bytes memory outcomeBytes = abi.encode(outcome);
+        // `indices.length == 0` is checked before the channel's finalization status, so an
+        // unfinalized (even unknown) channel still reaches `indicesNotSupported`.
+        vm.expectRevert(AdjudicatorSol.indicesNotSupported.selector);
+        adjudicator.transfer(0, channelId, outcomeBytes, bytes32(0), new uint256[](1), 0, new AdjudicatorSol.Transaction[](0));
+    }
+
+    function test_depositFromNote_thenTransfer_rejectsNotSingleTransaction() public {
+        AdjudicatorSol.FixedPart memory fp = _fixedPartNoncedFor(address(testAppDefinition), 1000, 7);
+        (AdjudicatorSol mockAdjudicator, bytes32 channelId, uint120 depositValue) = _depositedMockChannel(fp);
+
+        AdjudicatorSol.Allocation[] memory allocations = new AdjudicatorSol.Allocation[](1);
+        allocations[0] = AdjudicatorSol.Allocation({
+            destination: bytes32(uint256(uint160(alice))),
+            amount: uint256(depositValue),
+            allocationType: 0,
+            metadata: ''
+        });
+        AdjudicatorSol.SingleAssetExit[] memory outcome = new AdjudicatorSol.SingleAssetExit[](1);
+        outcome[0] = AdjudicatorSol.SingleAssetExit({asset: usdc, assetMetadata: '', allocations: allocations});
+        bytes memory outcomeBytes = abi.encode(outcome);
+        AdjudicatorSol.VariablePart memory vp =
+            AdjudicatorSol.VariablePart({outcome: outcome, appData: '', turnNum: 1, isFinal: true});
+        bytes32 stateHash = _stateHash(channelId, vp);
+        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
+        sigs[0] = _aliceSig(stateHash);
+        sigs[1] = _hubSig(stateHash);
+        mockAdjudicator.conclude(fp, AdjudicatorSol.SignedVariablePart({variablePart: vp, sigs: sigs}));
+
+        vm.expectRevert(AdjudicatorSol.notSingleTransaction.selector);
+        mockAdjudicator.transfer(0, channelId, outcomeBytes, stateHash, new uint256[](0), 0, new AdjudicatorSol.Transaction[](0));
+    }
+
+    function test_transfer_rejectsPreFinalization() public {
+        bytes32 channelId = keccak256('never-finalized-channel');
+        AdjudicatorSol.SingleAssetExit[] memory outcome = new AdjudicatorSol.SingleAssetExit[](1);
+        outcome[0] = _emptyExit(usdc);
+        bytes memory outcomeBytes = abi.encode(outcome);
+        vm.expectRevert(AdjudicatorSol.notFinalized.selector);
+        adjudicator.transfer(0, channelId, outcomeBytes, bytes32(0), new uint256[](0), 0, new AdjudicatorSol.Transaction[](0));
+    }
+
+    function test_transfer_rejectsWrongFingerprint() public {
         AdjudicatorSol.FixedPart memory fp = _fixedPart(1000);
         bytes32 channelId = _channelId(fp);
-        uint120 depositValue = 1000;
-        bytes32 newCommitment = keccak256('over-allocation-note');
+        AdjudicatorSol.SingleAssetExit[] memory outcome = new AdjudicatorSol.SingleAssetExit[](1);
+        outcome[0] = _emptyExit(usdc);
+        bytes memory outcomeBytes = abi.encode(outcome);
+        AdjudicatorSol.VariablePart memory vp =
+            AdjudicatorSol.VariablePart({outcome: outcome, appData: '', turnNum: 1, isFinal: true});
+        bytes32 realStateHash = _stateHash(channelId, vp);
+        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
+        sigs[0] = _aliceSig(realStateHash);
+        sigs[1] = _hubSig(realStateHash);
+        adjudicator.conclude(fp, AdjudicatorSol.SignedVariablePart({variablePart: vp, sigs: sigs}));
+
+        bytes32 wrongStateHash = keccak256('not-the-real-signed-state');
+        vm.expectRevert(AdjudicatorSol.fingerprintMismatch.selector);
+        adjudicator.transfer(0, channelId, outcomeBytes, wrongStateHash, new uint256[](0), 0, new AdjudicatorSol.Transaction[](0));
+    }
+
+    // ---- helpers ------------------------------------------------------------------------------
+
+    /// @dev Deploys a fresh AdjudicatorSol against a `DepositTestPool` mock, deposits `1000` of
+    /// `usdc` into the channel `fp` (by `getChannelId`) identifies through a real
+    /// `depositFromNote` call, and returns the setup for a `conclude`/`transfer` test to build on.
+    function _depositedMockChannel(AdjudicatorSol.FixedPart memory fp)
+        internal
+        returns (AdjudicatorSol mockAdjudicator, bytes32 channelId, uint120 depositValue)
+    {
+        DepositTestPool mockPool = new DepositTestPool();
+        address[] memory assets = new address[](1);
+        assets[0] = usdc;
+        mockAdjudicator = new AdjudicatorSol(address(mockPool), assets);
+        channelId = _channelId(fp);
+        depositValue = 1000;
+        bytes32 newCommitment = keccak256('deposited-note');
+        bytes32 expectedNpk = _ownedNpk(address(mockAdjudicator), 0);
         mockPool.setPreimage(
             newCommitment,
             AdjudicatorSol.CommitmentPreimage({
-                npk: bytes32(uint256(uint160(address(mockAdjudicator)))),
+                npk: expectedNpk,
                 token: AdjudicatorSol.TokenData({
                     tokenType: AdjudicatorSol.TokenType.erc20,
                     tokenAddress: usdc,
@@ -315,12 +548,7 @@ contract AdjudicatorSolTest is Test {
 
         bytes32 binding = mockAdjudicator.depositBinding(channelId, 0);
         AdjudicatorSol.Transaction memory depositTx = _depositTx(
-            binding,
-            bytes32(uint256(uint160(address(mockAdjudicator)))),
-            AdjudicatorSol.TokenType.erc20,
-            usdc,
-            AdjudicatorSol.UnshieldType.none,
-            address(mockAdjudicator)
+            binding, expectedNpk, AdjudicatorSol.TokenType.erc20, usdc, AdjudicatorSol.UnshieldType.none, address(mockAdjudicator)
         );
         depositTx.boundParams.publicOutputs[0].value = depositValue;
         bytes32[] memory commitments = new bytes32[](1);
@@ -328,135 +556,12 @@ contract AdjudicatorSolTest is Test {
         depositTx.commitments = commitments;
         AdjudicatorSol.Transaction[] memory deposits = new AdjudicatorSol.Transaction[](1);
         deposits[0] = depositTx;
-        mockAdjudicator.depositFromNote(channelId, 0, deposits);
+        mockAdjudicator.depositFromNote(channelId, 0, 0, deposits);
         assertEq(mockAdjudicator.heldValue(usdc, channelId), uint256(depositValue));
-
-        AdjudicatorSol.Allocation[] memory allocations = new AdjudicatorSol.Allocation[](1);
-        allocations[0] = AdjudicatorSol.Allocation({
-            destination: bytes32(uint256(uint160(alice))),
-            amount: uint256(depositValue) + 1,
-            allocationType: 0,
-            metadata: ''
-        });
-        AdjudicatorSol.SingleAssetExit memory exit = AdjudicatorSol.SingleAssetExit({
-            asset: usdc,
-            assetMetadata: '',
-            allocations: allocations
-        });
-        bytes32 outcomeHash = keccak256(abi.encode(exit));
-        AdjudicatorSol.VariablePart memory vp = _variablePart(1, true, abi.encode(exit));
-        bytes32 stateHash = _stateHash(channelId, vp);
-        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
-        sigs[0] = _aliceSig(stateHash);
-        sigs[1] = _hubSig(stateHash);
-        mockAdjudicator.conclude(fp, vp, sigs);
-
-        vm.expectRevert(AdjudicatorSol.overAllocation.selector);
-        mockAdjudicator.transfer(usdc, channelId, outcomeHash, stateHash, exit, new AdjudicatorSol.Transaction[](0));
     }
 
-    // ---- depositFromNote guards ---------------------------------------------------------------
-
-    function test_depositFromNote_rejectsUnshieldNormal() public {
-        bytes32 channelId = keccak256('deposit-unshield-normal');
-        bytes32 binding = adjudicator.depositBinding(channelId, 0);
-        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
-        txs[0] = _depositTx(
-            binding,
-            bytes32(uint256(uint160(address(adjudicator)))),
-            AdjudicatorSol.TokenType.erc20,
-            usdc,
-            AdjudicatorSol.UnshieldType.normal, // must be `none`
-            address(adjudicator)
-        );
-        vm.expectRevert(AdjudicatorSol.mustNotUnshield.selector);
-        adjudicator.depositFromNote(channelId, 0, txs);
-    }
-
-    function test_depositFromNote_rejectsWrongAdaptContract() public {
-        bytes32 channelId = keccak256('deposit-wrong-adapt-contract');
-        bytes32 binding = adjudicator.depositBinding(channelId, 0);
-        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
-        txs[0] = _depositTx(
-            binding,
-            bytes32(uint256(uint160(address(adjudicator)))),
-            AdjudicatorSol.TokenType.erc20,
-            usdc,
-            AdjudicatorSol.UnshieldType.none,
-            address(0xBEEF) // NOT the adjudicator
-        );
-        vm.expectRevert(AdjudicatorSol.wrongAdaptContract.selector);
-        adjudicator.depositFromNote(channelId, 0, txs);
-    }
-
-    function test_depositFromNote_rejectsWrongAdaptParams() public {
-        bytes32 channelId = keccak256('deposit-wrong-adapt-params');
-        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
-        txs[0] = _depositTx(
-            keccak256('not-the-real-binding'),
-            bytes32(uint256(uint160(address(adjudicator)))),
-            AdjudicatorSol.TokenType.erc20,
-            usdc,
-            AdjudicatorSol.UnshieldType.none,
-            address(adjudicator)
-        );
-        vm.expectRevert(AdjudicatorSol.wrongAdaptParams.selector);
-        adjudicator.depositFromNote(channelId, 0, txs);
-    }
-
-    function test_depositFromNote_rejectsUnconfiguredAsset() public {
-        bytes32 channelId = keccak256('deposit-unconfigured-asset');
-        bytes32 binding = adjudicator.depositBinding(channelId, 0);
-        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
-        txs[0] = _depositTx(
-            binding,
-            bytes32(uint256(uint160(address(adjudicator)))),
-            AdjudicatorSol.TokenType.erc20,
-            other, // NOT configured
-            AdjudicatorSol.UnshieldType.none,
-            address(adjudicator)
-        );
-        vm.expectRevert(AdjudicatorSol.assetNotConfigured.selector);
-        adjudicator.depositFromNote(channelId, 0, txs);
-    }
-
-    function test_depositFromNote_rejectsWrongExpectedHeld() public {
-        bytes32 channelId = keccak256('deposit-wrong-expected-held');
-        uint256 expectedHeld = 100; // nothing was ever deposited: actual held is 0
-        bytes32 binding = adjudicator.depositBinding(channelId, expectedHeld);
-        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
-        txs[0] = _depositTx(
-            binding,
-            bytes32(uint256(uint160(address(adjudicator)))),
-            AdjudicatorSol.TokenType.erc20,
-            usdc,
-            AdjudicatorSol.UnshieldType.none,
-            address(adjudicator)
-        );
-        vm.expectRevert(AdjudicatorSol.heldMismatch.selector);
-        adjudicator.depositFromNote(channelId, expectedHeld, txs);
-    }
-
-    function test_depositFromNote_rejectsNonErc20() public {
-        bytes32 channelId = keccak256('deposit-non-erc20');
-        bytes32 binding = adjudicator.depositBinding(channelId, 0);
-        AdjudicatorSol.Transaction[] memory txs = new AdjudicatorSol.Transaction[](1);
-        txs[0] = _depositTx(
-            binding,
-            bytes32(uint256(uint160(address(adjudicator)))),
-            AdjudicatorSol.TokenType.erc721,
-            usdc,
-            AdjudicatorSol.UnshieldType.none,
-            address(adjudicator)
-        );
-        vm.expectRevert(AdjudicatorSol.notErc20.selector);
-        adjudicator.depositFromNote(channelId, 0, txs);
-    }
-
-    // ---- helpers ------------------------------------------------------------------------------
-
-    /// @dev Put the circomlib Poseidon libraries at the addresses PoolSol.sol links against
-    /// (foundry.toml's `libraries` pin), the same way test/helpers/ArmadaNotes.sol's
+    /// @dev Put the circomlib Poseidon libraries at the addresses PoolSol.sol/AdjudicatorSol.sol
+    /// link against (foundry.toml's `libraries` pin), the same way test/helpers/ArmadaNotes.sol's
     /// `placePoseidon` does -- inlined here since that library's pragma (0.8.17) cannot be
     /// imported into this file's exact 0.8.31 pin.
     function _placePoseidon() internal {
@@ -474,23 +579,50 @@ contract AdjudicatorSolTest is Test {
         vm.etch(target, deployed.code);
     }
 
-    function _fixedPart(uint256 duration) internal view returns (AdjudicatorSol.FixedPart memory fp) {
+    /// @dev Mirrors AdjudicatorSol's own (internal) `ownedNpk`: `PoseidonT3.poseidon([address, random])`
+    /// where `address` is the adjudicator contract whose `depositFromNote`/`transfer` is under test
+    /// -- NOT this test contract's own address. Linked against the SAME real circomlib PoseidonT3
+    /// bytecode `_placePoseidon` etches (foundry.toml's `env/armada-sol/AdjudicatorSol.sol:PoseidonT3` pin).
+    function _ownedNpk(address adjudicatorAddr, uint256 random) internal pure returns (bytes32) {
+        return PoseidonT3.poseidon([bytes32(uint256(uint160(adjudicatorAddr))), bytes32(random)]);
+    }
+
+    function _fixedPart(uint256 duration) internal view returns (AdjudicatorSol.FixedPart memory) {
+        return _fixedPartFor(address(testAppDefinition), duration);
+    }
+
+    function _fixedPartFor(address appDefinition, uint256 duration)
+        internal
+        view
+        returns (AdjudicatorSol.FixedPart memory)
+    {
+        return _fixedPartNoncedFor(appDefinition, duration, 1);
+    }
+
+    function _fixedPartNoncedFor(address appDefinition, uint256 duration, uint64 nonce)
+        internal
+        view
+        returns (AdjudicatorSol.FixedPart memory fp)
+    {
         address[] memory participants = new address[](2);
         participants[0] = alice;
         participants[1] = address(hub);
         fp = AdjudicatorSol.FixedPart({
             participants: participants,
-            chainId: block.chainid,
-            challengeDuration: duration
+            channelNonce: nonce,
+            appDefinition: appDefinition,
+            challengeDuration: uint48(duration)
         });
     }
 
-    function _variablePart(uint256 turnNum, bool isFinal, bytes memory outcome)
-        internal
-        pure
-        returns (AdjudicatorSol.VariablePart memory)
-    {
-        return AdjudicatorSol.VariablePart({outcome: outcome, appData: '', turnNum: turnNum, isFinal: isFinal});
+    function _variablePart(uint256 turnNum, bool isFinal) internal pure returns (AdjudicatorSol.VariablePart memory) {
+        return
+            AdjudicatorSol.VariablePart({
+                outcome: new AdjudicatorSol.SingleAssetExit[](0),
+                appData: '',
+                turnNum: uint48(turnNum),
+                isFinal: isFinal
+            });
     }
 
     function _emptyExit(address asset) internal pure returns (AdjudicatorSol.SingleAssetExit memory) {
@@ -546,12 +678,12 @@ contract AdjudicatorSolTest is Test {
             });
     }
 
-    /// @dev Mirrors AdjudicatorSol's own (internal, unreachable from a test) `channelIdOf`.
+    /// @dev Mirrors AdjudicatorSol's own (internal, unreachable from a test) `getChannelIdOf`.
     function _channelId(AdjudicatorSol.FixedPart memory fp) internal pure returns (bytes32) {
-        return keccak256(abi.encode(fp.chainId, fp.participants, fp.challengeDuration));
+        return keccak256(abi.encode(fp.participants, fp.channelNonce, fp.appDefinition, fp.challengeDuration));
     }
 
-    /// @dev Mirrors AdjudicatorSol's own (internal) `stateDigest`.
+    /// @dev Mirrors AdjudicatorSol's own (internal) `stateHashOf`.
     function _stateHash(bytes32 channelId, AdjudicatorSol.VariablePart memory vp) internal pure returns (bytes32) {
         return keccak256(abi.encode(channelId, vp.appData, vp.outcome, vp.turnNum, vp.isFinal));
     }

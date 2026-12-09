@@ -51,8 +51,8 @@ _HUB_CCTP_DEPLOYMENT_FILE = _ARMADA_POC / "deployments" / "hub-v3.json"
 # arn-831: deploy_privacy_pool.ts deploys the pool's own real, functional Poseidon
 # contracts with a plain CREATE (lib/poseidon_bytecode.json's bytecode as init code) and
 # prints each address (never writes them to privacy-pool-hub.json). This module reads
-# them back from the script's own stdout so armada_nitro can link the adjudicator's
-# PoolSpend against the SAME real deployment, instead of forge auto-deploying the
+# them back from the script's own stdout so armada_sol can link the Charter AdjudicatorSol's
+# PoseidonT3 against the SAME real deployment, instead of forge auto-deploying the
 # compile-time revert stub PoseidonLibs.sol carries for ABI purposes only.
 _POSEIDON_ADDR_RE = re.compile(r"^\s*(PoseidonT3|PoseidonT4):\s*(0x[0-9a-fA-F]{40})\s*$", re.MULTILINE)
 
@@ -128,7 +128,7 @@ def _run_hardhat(script: str, env: dict[str, str]) -> str:
 def _gas_used_since(ctx: Context, start_block: int) -> tuple[int, int]:
     """Sum every block's total gasUsed from `start_block + 1` through the current head.
     Safe because this module's apply() is the only code sending transactions while it
-    runs (weth/usdc/cctp already reconciled; armada_nitro/funding run after)."""
+    runs (weth/usdc/cctp already reconciled; armada_sol/funding run after)."""
     end_block = to_int(ctx.cast("block-number"))
     total = 0
     for block_number in range(start_block + 1, end_block + 1):

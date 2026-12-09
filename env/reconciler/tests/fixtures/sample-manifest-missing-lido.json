@@ -33,13 +33,6 @@
     "usdc": "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238",
     "deployBlock": 11588108
   },
-  "armadaNitro": {
-    "adjudicator": "0x7gB30R8oL1P6Q3R59m285UqR1pN4O5n6J7k8L9g",
-    "consensusApp": "0x8hC41S9pM2Q7R4S60n396VrS2qO5P6o7K8l9M0h",
-    "hubCustodian": "0x9iD52T0qN3R8S5T71o407WsT3rP6Q7p8L9m0N1i",
-    "revocationDelay": 60,
-    "groupKeyScalar": "0xa4ddf31f7f32ba696f14ce50ecf3f21e3e100e83bdf47966e7b07468e9500b6e"
-  },
   "sources": {},
   "gasUsed": {}
 }

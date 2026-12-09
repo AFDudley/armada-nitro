@@ -286,83 +286,79 @@ contract PoolSolTest is Test {
         pool.transactOwned(_batch(txn));
     }
 
-    // ---- a REAL Groth16 proof, verified end to end through PoolSol -> Groth16Verifier.verify,
-    // including an inline unshield ERC-20 payout straight from PoolSol with fee = 0 -----------
+    // ---- Groth16Verifier wired to a REAL armada-circuits verifying key (Ruling 6: zero
+    // degenerate `gamma2 == delta2` keys, zero toy `py_ecc` circuit instances) ----------------
     //
-    // armada-circuits' own build artifacts (/src/armada-circuits/build/<n>x<m>/vkey.json) are not
-    // reachable from this worktree (private release, image-only), so this proves the REAL BN254
-    // pairing-based verifier end to end against a small, honestly-generated Groth16 instance
-    // instead: a genuine trusted setup and a genuine proof (py_ecc, BN254/alt_bn128), independent
-    // of Groth16Verifier.sol itself, for a 3-public-input circuit (domain size 3, two Lagrange-
-    // interpolated equality constraints forcing a private witness copy to equal each of
-    // `merkleRoot` and `boundParamsHash`) registered under shape (nullifiers=0, commitments=1).
-    // `commitments[0]` is the transaction's own unshield preimage hash -- a REAL PoseidonT4 call,
-    // asserted below to equal the constant the proof was generated against. See
-    // local://1.log / the task's provenance notes for the generation script and an independent
-    // py_ecc pairing-equation check of both the valid and the tampered proof below.
-    bytes32 constant UNSHIELD_NPK = bytes32(uint256(0xBEEF));
-    address constant UNSHIELD_TOKEN = address(0xC0FFEE);
-    uint120 constant UNSHIELD_VALUE = 1000;
-    uint256 constant UNSHIELD_COMMITMENT_H =
-        19445801707273203752319191684586682554429341637712469949089957789985566004448;
-    uint256 constant BOUND_PARAMS_HASH =
-        4661797874939845348508326997048879240636549591648639333359732436996901146055;
-
-    function _registerUnshieldKey() private {
-        Groth16Verifier.G1Point[] memory ic = new Groth16Verifier.G1Point[](4);
+    // `build/1x1/vkey.json` from armada-circuits' real `N+M+3` IC Transact circuit build
+    // (armada-circuits @ w1-circuits-owned-shapes, shape (nullifiers=1, commitments=1), SHA-256
+    // 4f4aa7d63b8339ad2aa11cf1b25617711b4244eb317244e49cee7e1e1904dc83), registered verbatim
+    // (G2 coordinates swapped the same way `armada_sol.py`'s own `_vk_value`/`g2()` swaps them
+    // for the on-chain `Groth16Verifier.G2Point` convention). `gamma2 != delta2` here -- a real,
+    // independent trusted setup, not a universal forgery -- so the real BN254 `ecPairing`
+    // precompile genuinely rejects a garbage proof rather than being made to pass by
+    // construction; a positive (valid-witness) proof needs the real armada-circuits/armada-sdk
+    // snarkjs proving pipeline (out of this Foundry suite's reach -- see armada-sdk's own
+    // `TransactOwned`/`PreimageRecorded` real-proof scan -- and, per Ruling 6, Foundry tests are
+    // never the acceptance bar for that anyway; the live PoS fixturenet is).
+    function _registerRealArmadaCircuitsKey() private {
+        Groth16Verifier.G1Point[] memory ic = new Groth16Verifier.G1Point[](5);
         ic[0] = Groth16Verifier.G1Point(
-            2490710044991030196244903799994148609525541659422356465990919535204117524552,
-            16405592344477414230824659842906898388059737944529383463429541646159402514583
+            37197171166106866948828726588797651013664300069506381153283875735106867298,
+            4403962388815349925178363158117795428313294827614067523944370559341265903426
         );
         ic[1] = Groth16Verifier.G1Point(
-            8301341130208387586792094898523673440133628070936391498554577540377500801405,
-            9283554552880536281784696816744023654059463728693083957625846977968598629860
+            13295890625939183666793295904285235859223698362811022655353806461827694949439,
+            6162736896488055087124528302559276964268495782140107517009274130136519387560
         );
         ic[2] = Groth16Verifier.G1Point(
-            6626767743761527021238573468816379910543691615691294419996526941337101798260,
-            8320201589091251455497269274341607425128053713587431734179233898543969585125
+            6406715280984835565814925451198861154356954646582690946194795592459285739456,
+            20883181394913314742003866653256202494630458591214029748871192859161699481102
         );
         ic[3] = Groth16Verifier.G1Point(
-            6288053823711004659647468235312687320314738412237870001065231946940580762070,
-            18824888575412090072202143341067803682187241474401346732253776375695288574609
+            20748965595974650703927318630383767847797501868552738327761344922085967418863,
+            5409307202826687451281293544470136625378272396133907118568290467741966942041
+        );
+        ic[4] = Groth16Verifier.G1Point(
+            18190557292270990342290977004627802280210993374332006735425980664096636582308,
+            20662460442591484012779001763244157960092054103113178015985529623637048997828
         );
         Groth16Verifier.ShapedKey memory key;
-        key.nullifiers = 0;
+        key.nullifiers = 1;
         key.commitments = 1;
         key.key = Groth16Verifier.VerifyingKey({
-            artifactsIPFSHash: 'py_ecc toy instance, generated for this test only',
+            artifactsIPFSHash: 'armada-circuits build/1x1/vkey.json (sha256 4f4aa7d6..4dc83)',
             alpha1: Groth16Verifier.G1Point(
-                834596498414459098062712147387092461795224593309011762775987794398534171297,
-                21135074548863173706123953947004896109717253413338219015736280164101283108114
+                11357309683278202803660970826327650721605134033989727299648968659861929878652,
+                5753238577827399460871008842131524387616244741672285314196075452352148099985
             ),
             beta2: Groth16Verifier.G2Point(
                 [
-                    8131853292266652540405006321443117250183313832661114348099950317729354960130,
-                    11848818797237696878638443986678677288431637325229536724085336702071457540333
+                    20816444400166484742003168590167905009463267508785559165241907691691220372339,
+                    10809769389386699437815765446437286469899259531299457244445140478626913097152
                 ],
                 [
-                    10324789322974059838031759833757590055123608446868782162259169855895510978634,
-                    1332010124643723484383794587134116372270173213549807473691350803054682470951
+                    20076582372453123798790839284194497892233630679152685707717854749247100168802,
+                    9314432597434038726040540525876752759127178815846460824637978091339747642483
                 ]
             ),
             gamma2: Groth16Verifier.G2Point(
                 [
-                    2414749925449795795572462959613671366826382158430513980192048376954937467600,
-                    14043232356513805522735080074576777772662896480724248199550134667004201181703
+                    11559732032986387107991004021392285783925812861821192530917403151452391805634,
+                    10857046999023057135944570762232829481370756359578518086990519993285655852781
                 ],
                 [
-                    2194529710285293850240267520761044614055735997313334416378964806424995419427,
-                    7103031286963900225775789778023660994344574206626654214544432124604597262310
+                    4082367875863433681332203403145435568316851327593401208105741076214120093531,
+                    8495653923123431417604973247489272438418190587263600148770280649306958101930
                 ]
             ),
             delta2: Groth16Verifier.G2Point(
                 [
-                    7972680192289677521868370326305388980528673883127649246160382514291615689461,
-                    10573330888507098269443037129875818806355471713966443821402483177358049637720
+                    15124692120518082011123905354863418894935627888553226425593830826530159129499,
+                    6149823358370084848492323928049356551347776410979512244888658721340678321893
                 ],
                 [
-                    3984498732719863999953491615940354472604311002061291455235546611499162930528,
-                    15904469075317229464821854368698427470179479105235200300543543331836902211595
+                    3026591742623387202387702962108894038061599408431117427052559350559574527473,
+                    17066499836179127179063341130301581131238628309782274791052414462234938301291
                 ]
             ),
             ic: ic
@@ -371,107 +367,53 @@ contract PoolSolTest is Test {
         verifier.registerKey(key);
     }
 
-    function _unshieldTransaction(bool tamper) private view returns (PoolSol.Transaction memory txn) {
-        bytes32 commitment = PoseidonT4(POSEIDON_T4).poseidon(
-            [UNSHIELD_NPK, bytes32(uint256(uint160(UNSHIELD_TOKEN))), bytes32(uint256(UNSHIELD_VALUE))]
-        );
-        assertEq(uint256(commitment), UNSHIELD_COMMITMENT_H, 'fixture commitment must match the proof public input');
-
-        // A properly-formed (on-curve) but WRONG G1 point for `tamper`: (A_scalar + 1) * G1,
-        // independently confirmed via py_ecc to fail the Groth16 pairing equation (not merely
-        // to fail an on-curve check) -- see the generation notes above.
-        txn.proof.a = tamper
-            ? PoolSol.G1Point(
-                14242198594721562718634107324234343020878289173113170661093475839889993915518,
-                5250026657703457534020969708728333140934674464554630961160591326745642466289
-            )
-            : PoolSol.G1Point(
-                14249265727655465420414750778197558173066812236617718056717992190248899958060,
-                17559447750309564749249791731585016976300319756826051600684205025309051710073
-            );
-        txn.proof.b = PoolSol.G2Point(
-            [
-                6481532945830219876518856683753223321634953118413152975744187632137165990399,
-                16620511563107000597757216056407693699531130179846491886419054373036724546181
-            ],
-            [
-                14849258647172963832623222866911612837993945311338101656148934822039269788781,
-                12727729815623462433861160475151298162961597331575202767340715165427121141615
-            ]
-        );
-        txn.proof.c = PoolSol.G1Point(
-            8796759984432850075263179823902245097528581930075430924223260334393671131695,
-            15987967016983995996109531879187409782611225003741965229494550256993693741691
-        );
+    function _realKeyShapedTransaction(PoolSol.SnarkProof memory proof) private pure returns (PoolSol.Transaction memory txn) {
+        txn.proof = proof;
         txn.merkleRoot = bytes32(EMPTY_TREE_ROOT);
-        txn.nullifiers = new bytes32[](0);
+        txn.nullifiers = new bytes32[](1);
+        txn.nullifiers[0] = keccak256('pool-sol-real-key-nullifier');
         txn.commitments = new bytes32[](1);
-        txn.commitments[0] = commitment;
+        txn.commitments[0] = keccak256('pool-sol-real-key-commitment');
         txn.boundParams.treeNumber = 0;
         txn.boundParams.minGasPrice = 0;
-        txn.boundParams.unshield = PoolSol.UnshieldType.normal;
+        txn.boundParams.unshield = PoolSol.UnshieldType.none;
         txn.boundParams.chainID = 31337;
         txn.boundParams.adaptContract = address(0);
         txn.boundParams.adaptParams = bytes32(0);
-        txn.boundParams.commitmentCiphertext = new PoolSol.CommitmentCiphertext[](0);
+        txn.boundParams.commitmentCiphertext = new PoolSol.CommitmentCiphertext[](1);
         txn.boundParams.ownerField = bytes32(0);
         txn.boundParams.publicOutputs = new PoolSol.CommitmentPreimage[](0);
-        txn.unshieldPreimage = PoolSol.CommitmentPreimage({
-            npk: UNSHIELD_NPK,
-            token: PoolSol.TokenData({tokenType: PoolSol.TokenType.erc20, tokenAddress: UNSHIELD_TOKEN, tokenSubID: 0}),
-            value: UNSHIELD_VALUE
+    }
+
+    function test_realArmadaCircuitsKey_registersAndSeals() public {
+        _registerRealArmadaCircuitsKey();
+        _seal();
+        assertTrue(verifier.isSealed());
+    }
+
+    function test_realArmadaCircuitsKey_rejectsGarbageProof() public {
+        _registerRealArmadaCircuitsKey();
+        _seal();
+
+        // A well-formed (on-curve) G1/G2 combination -- the real G1/G2 generators -- that does
+        // NOT satisfy this real, non-degenerate verifying key's pairing equation for ANY input:
+        // the real `ecPairing` precompile must genuinely reject it, not a stubbed `return true`.
+        PoolSol.SnarkProof memory garbage = PoolSol.SnarkProof({
+            a: PoolSol.G1Point(1, 2),
+            b: PoolSol.G2Point(
+                [
+                    10857046999023057135944570762232829481370756359578518086990519993285655852781,
+                    11559732032986387107991004021392285783925812861821192530917403151452391805634
+                ],
+                [
+                    8495653923123431417604973247489272438418190587263600148770280649306958101930,
+                    4082367875863433681332203403145435568316851327593401208105741076214120093531
+                ]
+            ),
+            c: PoolSol.G1Point(1, 2)
         });
-    }
-
-    function test_real_groth16_proof_verifies_and_unshields_erc20_with_zero_fee() public {
-        _registerUnshieldKey();
-        _seal();
-
-        _placeUsdcAt(UNSHIELD_TOKEN);
-        deal(UNSHIELD_TOKEN, address(pool), UNSHIELD_VALUE);
-
-        address recipient = address(uint160(uint256(UNSHIELD_NPK)));
-        assertEq(IMintableERC20(UNSHIELD_TOKEN).balanceOf(recipient), 0);
-
-        vm.recordLogs();
-        pool.transact(_batch(_unshieldTransaction(false)));
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-
-        assertEq(
-            IMintableERC20(UNSHIELD_TOKEN).balanceOf(recipient),
-            UNSHIELD_VALUE,
-            'the full value moves out, fee = 0 on unshield'
-        );
-        assertEq(IMintableERC20(UNSHIELD_TOKEN).balanceOf(address(pool)), 0);
-
-        bool sawUnshield;
-        bytes32 unshieldTopic0 = keccak256('Unshield(address,(uint8,address,uint256),uint256,uint256)');
-        for (uint256 i = 0; i < logs.length; i++) {
-            if (logs[i].emitter == address(pool) && logs[i].topics[0] == unshieldTopic0) {
-                sawUnshield = true;
-                (, , uint256 amount, uint256 fee) = abi.decode(
-                    logs[i].data,
-                    (address, PoolSol.TokenData, uint256, uint256)
-                );
-                assertEq(amount, UNSHIELD_VALUE);
-                assertEq(fee, 0);
-            }
-        }
-        assertTrue(sawUnshield, 'PoolSol must emit a real Unshield(...) event');
-    }
-
-    function test_tampered_groth16_proof_reverts_proofRejected() public {
-        _registerUnshieldKey();
-        _seal();
-        _placeUsdcAt(UNSHIELD_TOKEN);
-        deal(UNSHIELD_TOKEN, address(pool), UNSHIELD_VALUE);
-
-        // _unshieldTransaction makes a real external call (PoseidonT4) while building the
-        // commitment; evaluate it BEFORE arming expectRevert, so the cheatcode watches
-        // pool.transact itself, not that call.
-        PoolSol.Transaction[] memory batch = _batch(_unshieldTransaction(true));
         vm.expectRevert(PoolSol.proofRejected.selector);
-        pool.transact(batch);
+        pool.transact(_batch(_realKeyShapedTransaction(garbage)));
     }
 }
 

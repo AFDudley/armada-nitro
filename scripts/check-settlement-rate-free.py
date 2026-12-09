@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Guard: armada-nitro settlement contracts must stay exchange-rate-free (design 15).
 
-Scans src/ArmadaNitroAdjudicator.sol and every src/nitro/**/*.sol for:
+Scans every env/armada-sol/*.sol file (PoolSol.sol, HubCustodianSol.sol, AdjudicatorSol.sol,
+ConsensusAppSol.sol, Groth16Verifier.sol -- the SOLE Charter-emitted settlement contracts this
+repository deploys since the Wave 3 Opus cutover; the Opus src/ArmadaNitroAdjudicator.sol and
+src/nitro/**/*.sol this guard scanned before are deleted) for:
   - ERC-4626 imports (any import path containing "4626")
   - calls to the ERC-4626 rate-conversion functions:
     convertToAssets, convertToShares, previewDeposit, previewMint,
@@ -44,8 +47,7 @@ RATE_CALL_RE = re.compile(r"\b(" + "|".join(RATE_FUNCS) + r")\s*\(")
 ERC4626_IMPORT_RE = re.compile(r"import\b.*4626")
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ADJUDICATOR = os.path.join(REPO_ROOT, "src", "ArmadaNitroAdjudicator.sol")
-NITRO_ROOT = os.path.join(REPO_ROOT, "src", "nitro")
+ARMADA_SOL_ROOT = os.path.join(REPO_ROOT, "env", "armada-sol")
 
 
 class ScanResult(TypedDict):
@@ -56,13 +58,12 @@ class ScanResult(TypedDict):
 
 
 def collect_files() -> list[str]:
-    """The set of settlement contracts to scan."""
-    files = [ADJUDICATOR]
-    if os.path.isdir(NITRO_ROOT):
-        for dirpath, _dirs, filenames in os.walk(NITRO_ROOT):
-            for fn in filenames:
-                if fn.endswith(".sol"):
-                    files.append(os.path.join(dirpath, fn))
+    """The set of settlement contracts to scan: every vendored Charter-emitted contract."""
+    files = []
+    if os.path.isdir(ARMADA_SOL_ROOT):
+        for fn in sorted(os.listdir(ARMADA_SOL_ROOT)):
+            if fn.endswith(".sol"):
+                files.append(os.path.join(ARMADA_SOL_ROOT, fn))
     return files
 
 

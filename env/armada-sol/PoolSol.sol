@@ -40,6 +40,8 @@ contract PoolSol {
     error gasPriceTooLow();
     error zeroShieldAmount();
     error transferFailed();
+    error ciphertextCountMismatch();
+    error redirectUnsupported();
     event FeeRatioSet(uint128 num, uint128 den);
     event Shield(uint256 treeNumber, uint256 startPosition, CommitmentPreimage[] commitments, ShieldCiphertext[] shieldCiphertext, uint256[] fees);
     event Transact(uint256 treeNumber, uint256 startPosition, bytes32[] hash, CommitmentCiphertext[] ciphertext);
@@ -69,6 +71,10 @@ contract PoolSol {
         bytes32 blindedReceiverViewingKey;
         bytes annotationData;
         bytes memo;
+    }
+    struct InsertAcc {
+        uint256 idx;
+        bytes32 cur;
     }
     struct LeafPosition {
         uint256 treeNumber;
@@ -142,11 +148,11 @@ contract PoolSol {
     uint256 internal constant ZERO_14 = 3967876508977884960877910167550068853181553556854105674925421366723704424223;
     uint256 internal constant ZERO_15 = 18077967785446169488603147322170139942753858441115263187838141084900323103797;
     uint256 internal treeNo;
-    uint256 internal nextLeafIndex;
+    uint256 internal nextLeafIdx;
     bytes32[16] internal filledSubTrees;
     bytes32 internal rootWord;
-    mapping(uint256 => mapping(bytes32 => bool)) internal rootHistory;
-    mapping(uint256 => mapping(bytes32 => bool)) internal nullifiers;
+    mapping(uint256 => mapping(bytes32 => bool)) internal rootHist;
+    mapping(uint256 => mapping(bytes32 => bool)) internal nullifierMap;
     mapping(bytes32 => CommitmentPreimage) internal preimages;
     mapping(address => uint256) internal treasuryFees;
     FeeRatio internal feeRatio;
@@ -162,185 +168,44 @@ contract PoolSol {
         maxBatch = maxBatch_;
         checkAndSetFeeRatio(num, den);
         rootWord = bytes32(uint256(EMPTY_TREE_ROOT));
-        rootHistory[0][bytes32(uint256(EMPTY_TREE_ROOT))] = true;
+        rootHist[0][bytes32(uint256(EMPTY_TREE_ROOT))] = true;
     }
 
     function insertLeaf(bytes32 leaf) internal returns (LeafPosition memory) {
-        uint256 i0 = nextLeafIndex;
+        uint256 i0 = nextLeafIdx;
         if ((i0 == 65536)) {
             uint256 tn0 = treeNo;
             uint256 tn1 = 0;
             unchecked { tn1 = (tn0 + 1); }
             if (!((tn1 >= tn0))) revert arithmetic();
             treeNo = tn1;
-            nextLeafIndex = 0;
+            nextLeafIdx = 0;
         }
-        uint256 i = nextLeafIndex;
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx1 = (i / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx2 = (idx1 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx3 = (idx2 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx4 = (idx3 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx5 = (idx4 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx6 = (idx5 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx7 = (idx6 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx8 = (idx7 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx9 = (idx8 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx10 = (idx9 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx11 = (idx10 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx12 = (idx11 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx13 = (idx12 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx14 = (idx13 / 2);
-        if (!((2 != 0))) revert arithmetic();
-        uint256 idx15 = (idx14 / 2);
-        uint256 lvl0 = 0;
-        uint256 lvl1 = 1;
-        uint256 lvl2 = 2;
-        uint256 lvl3 = 3;
-        uint256 lvl4 = 4;
-        uint256 lvl5 = 5;
-        uint256 lvl6 = 6;
-        uint256 lvl7 = 7;
-        uint256 lvl8 = 8;
-        uint256 lvl9 = 9;
-        uint256 lvl10 = 10;
-        uint256 lvl11 = 11;
-        uint256 lvl12 = 12;
-        uint256 lvl13 = 13;
-        uint256 lvl14 = 14;
-        uint256 lvl15 = 15;
-        if (!((lvl0 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled0 = filledSubTrees[lvl0];
-        bytes32 leftHash0 = PoseidonT3.poseidon([leaf, bytes32(uint256(ZERO_0))]);
-        bytes32 rightHash0 = PoseidonT3.poseidon([oldFilled0, leaf]);
-        if (!((lvl0 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl0] = (((i % 2) == 0) ? leaf : oldFilled0);
-        bytes32 cur1 = (((i % 2) == 0) ? leftHash0 : rightHash0);
-        if (!((lvl1 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled1 = filledSubTrees[lvl1];
-        bytes32 leftHash1 = PoseidonT3.poseidon([cur1, bytes32(uint256(ZERO_1))]);
-        bytes32 rightHash1 = PoseidonT3.poseidon([oldFilled1, cur1]);
-        if (!((lvl1 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl1] = (((idx1 % 2) == 0) ? cur1 : oldFilled1);
-        bytes32 cur2 = (((idx1 % 2) == 0) ? leftHash1 : rightHash1);
-        if (!((lvl2 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled2 = filledSubTrees[lvl2];
-        bytes32 leftHash2 = PoseidonT3.poseidon([cur2, bytes32(uint256(ZERO_2))]);
-        bytes32 rightHash2 = PoseidonT3.poseidon([oldFilled2, cur2]);
-        if (!((lvl2 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl2] = (((idx2 % 2) == 0) ? cur2 : oldFilled2);
-        bytes32 cur3 = (((idx2 % 2) == 0) ? leftHash2 : rightHash2);
-        if (!((lvl3 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled3 = filledSubTrees[lvl3];
-        bytes32 leftHash3 = PoseidonT3.poseidon([cur3, bytes32(uint256(ZERO_3))]);
-        bytes32 rightHash3 = PoseidonT3.poseidon([oldFilled3, cur3]);
-        if (!((lvl3 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl3] = (((idx3 % 2) == 0) ? cur3 : oldFilled3);
-        bytes32 cur4 = (((idx3 % 2) == 0) ? leftHash3 : rightHash3);
-        if (!((lvl4 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled4 = filledSubTrees[lvl4];
-        bytes32 leftHash4 = PoseidonT3.poseidon([cur4, bytes32(uint256(ZERO_4))]);
-        bytes32 rightHash4 = PoseidonT3.poseidon([oldFilled4, cur4]);
-        if (!((lvl4 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl4] = (((idx4 % 2) == 0) ? cur4 : oldFilled4);
-        bytes32 cur5 = (((idx4 % 2) == 0) ? leftHash4 : rightHash4);
-        if (!((lvl5 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled5 = filledSubTrees[lvl5];
-        bytes32 leftHash5 = PoseidonT3.poseidon([cur5, bytes32(uint256(ZERO_5))]);
-        bytes32 rightHash5 = PoseidonT3.poseidon([oldFilled5, cur5]);
-        if (!((lvl5 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl5] = (((idx5 % 2) == 0) ? cur5 : oldFilled5);
-        bytes32 cur6 = (((idx5 % 2) == 0) ? leftHash5 : rightHash5);
-        if (!((lvl6 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled6 = filledSubTrees[lvl6];
-        bytes32 leftHash6 = PoseidonT3.poseidon([cur6, bytes32(uint256(ZERO_6))]);
-        bytes32 rightHash6 = PoseidonT3.poseidon([oldFilled6, cur6]);
-        if (!((lvl6 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl6] = (((idx6 % 2) == 0) ? cur6 : oldFilled6);
-        bytes32 cur7 = (((idx6 % 2) == 0) ? leftHash6 : rightHash6);
-        if (!((lvl7 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled7 = filledSubTrees[lvl7];
-        bytes32 leftHash7 = PoseidonT3.poseidon([cur7, bytes32(uint256(ZERO_7))]);
-        bytes32 rightHash7 = PoseidonT3.poseidon([oldFilled7, cur7]);
-        if (!((lvl7 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl7] = (((idx7 % 2) == 0) ? cur7 : oldFilled7);
-        bytes32 cur8 = (((idx7 % 2) == 0) ? leftHash7 : rightHash7);
-        if (!((lvl8 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled8 = filledSubTrees[lvl8];
-        bytes32 leftHash8 = PoseidonT3.poseidon([cur8, bytes32(uint256(ZERO_8))]);
-        bytes32 rightHash8 = PoseidonT3.poseidon([oldFilled8, cur8]);
-        if (!((lvl8 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl8] = (((idx8 % 2) == 0) ? cur8 : oldFilled8);
-        bytes32 cur9 = (((idx8 % 2) == 0) ? leftHash8 : rightHash8);
-        if (!((lvl9 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled9 = filledSubTrees[lvl9];
-        bytes32 leftHash9 = PoseidonT3.poseidon([cur9, bytes32(uint256(ZERO_9))]);
-        bytes32 rightHash9 = PoseidonT3.poseidon([oldFilled9, cur9]);
-        if (!((lvl9 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl9] = (((idx9 % 2) == 0) ? cur9 : oldFilled9);
-        bytes32 cur10 = (((idx9 % 2) == 0) ? leftHash9 : rightHash9);
-        if (!((lvl10 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled10 = filledSubTrees[lvl10];
-        bytes32 leftHash10 = PoseidonT3.poseidon([cur10, bytes32(uint256(ZERO_10))]);
-        bytes32 rightHash10 = PoseidonT3.poseidon([oldFilled10, cur10]);
-        if (!((lvl10 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl10] = (((idx10 % 2) == 0) ? cur10 : oldFilled10);
-        bytes32 cur11 = (((idx10 % 2) == 0) ? leftHash10 : rightHash10);
-        if (!((lvl11 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled11 = filledSubTrees[lvl11];
-        bytes32 leftHash11 = PoseidonT3.poseidon([cur11, bytes32(uint256(ZERO_11))]);
-        bytes32 rightHash11 = PoseidonT3.poseidon([oldFilled11, cur11]);
-        if (!((lvl11 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl11] = (((idx11 % 2) == 0) ? cur11 : oldFilled11);
-        bytes32 cur12 = (((idx11 % 2) == 0) ? leftHash11 : rightHash11);
-        if (!((lvl12 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled12 = filledSubTrees[lvl12];
-        bytes32 leftHash12 = PoseidonT3.poseidon([cur12, bytes32(uint256(ZERO_12))]);
-        bytes32 rightHash12 = PoseidonT3.poseidon([oldFilled12, cur12]);
-        if (!((lvl12 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl12] = (((idx12 % 2) == 0) ? cur12 : oldFilled12);
-        bytes32 cur13 = (((idx12 % 2) == 0) ? leftHash12 : rightHash12);
-        if (!((lvl13 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled13 = filledSubTrees[lvl13];
-        bytes32 leftHash13 = PoseidonT3.poseidon([cur13, bytes32(uint256(ZERO_13))]);
-        bytes32 rightHash13 = PoseidonT3.poseidon([oldFilled13, cur13]);
-        if (!((lvl13 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl13] = (((idx13 % 2) == 0) ? cur13 : oldFilled13);
-        bytes32 cur14 = (((idx13 % 2) == 0) ? leftHash13 : rightHash13);
-        if (!((lvl14 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled14 = filledSubTrees[lvl14];
-        bytes32 leftHash14 = PoseidonT3.poseidon([cur14, bytes32(uint256(ZERO_14))]);
-        bytes32 rightHash14 = PoseidonT3.poseidon([oldFilled14, cur14]);
-        if (!((lvl14 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl14] = (((idx14 % 2) == 0) ? cur14 : oldFilled14);
-        bytes32 cur15 = (((idx14 % 2) == 0) ? leftHash14 : rightHash14);
-        if (!((lvl15 < filledSubTrees.length))) revert arithmetic();
-        bytes32 oldFilled15 = filledSubTrees[lvl15];
-        bytes32 leftHash15 = PoseidonT3.poseidon([cur15, bytes32(uint256(ZERO_15))]);
-        bytes32 rightHash15 = PoseidonT3.poseidon([oldFilled15, cur15]);
-        if (!((lvl15 < filledSubTrees.length))) revert arithmetic();
-        filledSubTrees[lvl15] = (((idx15 % 2) == 0) ? cur15 : oldFilled15);
-        bytes32 cur16 = (((idx15 % 2) == 0) ? leftHash15 : rightHash15);
-        rootWord = cur16;
+        uint256 i = nextLeafIdx;
+        InsertAcc memory acc0 = InsertAcc(i, leaf);
+        InsertAcc memory acc = acc0;
+        for (uint256 lvlIndex = 0; lvlIndex < 16; ++lvlIndex) {
+            uint256 lvl = lvlIndex;
+            uint256 z = ((lvl == 0) ? ZERO_0 : ((lvl == 1) ? ZERO_1 : ((lvl == 2) ? ZERO_2 : ((lvl == 3) ? ZERO_3 : ((lvl == 4) ? ZERO_4 : ((lvl == 5) ? ZERO_5 : ((lvl == 6) ? ZERO_6 : ((lvl == 7) ? ZERO_7 : ((lvl == 8) ? ZERO_8 : ((lvl == 9) ? ZERO_9 : ((lvl == 10) ? ZERO_10 : ((lvl == 11) ? ZERO_11 : ((lvl == 12) ? ZERO_12 : ((lvl == 13) ? ZERO_13 : ((lvl == 14) ? ZERO_14 : ZERO_15)))))))))))))));
+            if (!((lvl < filledSubTrees.length))) revert arithmetic();
+            bytes32 oldFilled = filledSubTrees[lvl];
+            bytes32 leftHash = PoseidonT3.poseidon([acc.cur, bytes32(uint256(z))]);
+            bytes32 rightHash = PoseidonT3.poseidon([oldFilled, acc.cur]);
+            if (!((lvl < filledSubTrees.length))) revert arithmetic();
+            filledSubTrees[lvl] = (((acc.idx % 2) == 0) ? acc.cur : oldFilled);
+            bytes32 nextCur = (((acc.idx % 2) == 0) ? leftHash : rightHash);
+            if (!((2 != 0))) revert arithmetic();
+            uint256 nextIdx = (acc.idx / 2);
+            InsertAcc memory nextAcc = InsertAcc(nextIdx, nextCur);
+            acc = nextAcc;
+        }
+        rootWord = acc.cur;
         uint256 t = treeNo;
-        rootHistory[t][cur16] = true;
+        rootHist[t][acc.cur] = true;
         uint256 i1 = 0;
         unchecked { i1 = (i + 1); }
         if (!((i1 >= i))) revert arithmetic();
-        nextLeafIndex = i1;
+        nextLeafIdx = i1;
         LeafPosition memory pos = LeafPosition(t, i);
         return pos;
     }
@@ -354,10 +219,11 @@ contract PoolSol {
 
     function checkCommon(Transaction memory txn) internal {
         uint256 tn = txn.boundParams.treeNumber;
-        bool known = rootHistory[tn][txn.merkleRoot];
+        bool known = rootHist[tn][txn.merkleRoot];
         if (!(known)) revert unknownRoot();
         address sender = msg.sender;
-        if (!(((txn.boundParams.adaptContract == address(0)) || (txn.boundParams.adaptContract == sender)))) revert wrongAdaptContract();
+        address adapt = txn.boundParams.adaptContract;
+        if (!(((adapt == address(0)) || (adapt == sender)))) revert wrongAdaptContract();
         uint256 chain = block.chainid;
         uint256 txChain = txn.boundParams.chainID;
         if (!((txChain == chain))) revert wrongChainId();
@@ -367,9 +233,9 @@ contract PoolSol {
         if (!((txn.nullifiers.length <= 16))) revert shapeTooLarge();
         for (uint256 nIndex = 0; nIndex < txn.nullifiers.length; ++nIndex) {
             bytes32 n = txn.nullifiers[nIndex];
-            bool spent = nullifiers[tn][n];
+            bool spent = nullifierMap[tn][n];
             if (!(!(spent))) revert nullifierSpent();
-            nullifiers[tn][n] = true;
+            nullifierMap[tn][n] = true;
         }
         emit Nullified(txn.boundParams.treeNumber, txn.nullifiers);
     }
@@ -437,7 +303,12 @@ contract PoolSol {
         }
     }
 
+    function validateCiphertextCount(Transaction memory txn) internal pure {
+        if (!(((txn.boundParams.unshield == UnshieldType.none) ? (txn.boundParams.commitmentCiphertext.length == txn.commitments.length) : ((txn.boundParams.commitmentCiphertext.length + 1) == txn.commitments.length)))) revert ciphertextCountMismatch();
+    }
+
     function validateUnshield(Transaction memory txn) internal pure {
+        if (!(!((txn.boundParams.unshield == UnshieldType.redirect)))) revert redirectUnsupported();
         if (!((txn.boundParams.unshield == UnshieldType.none))) {
             if (!((txn.unshieldPreimage.token.tokenType == TokenType.erc20))) revert invalidUnshield();
             if (!((0 < txn.unshieldPreimage.value))) revert invalidUnshield();
@@ -475,6 +346,19 @@ contract PoolSol {
         return pos;
     }
 
+    function insertOwnedCommitments(Transaction memory txn) internal returns (LeafPosition memory) {
+        LeafPosition memory zeroPos = LeafPosition(0, 0);
+        LeafPosition memory pos = zeroPos;
+        if (!((txn.commitments.length <= 16))) revert shapeTooLarge();
+        for (uint256 cIndex = 0; cIndex < txn.commitments.length; ++cIndex) {
+            bytes32 c = txn.commitments[cIndex];
+            LeafPosition memory r = insertLeaf(c);
+            LeafPosition memory next = ((cIndex == 0) ? r : pos);
+            pos = next;
+        }
+        return pos;
+    }
+
     function applyTransaction(Transaction memory txn) internal {
         LeafPosition memory pos = insertCommitments(txn);
         payoutUnshield(txn);
@@ -482,7 +366,7 @@ contract PoolSol {
     }
 
     function applyOwnedTransaction(Transaction memory txn) internal {
-        LeafPosition memory pos = insertCommitments(txn);
+        LeafPosition memory pos = insertOwnedCommitments(txn);
         emit TransactOwned(pos.treeNumber, pos.startPosition, txn.commitments);
     }
 
@@ -511,10 +395,10 @@ contract PoolSol {
             unchecked { base = (amount - fee); }
             if (!((base <= 1329227995784915872903807060280344575))) revert valueTooLarge();
             uint120 value = uint120(base);
-            uint256 fees = treasuryFees[token];
+            uint256 feesBefore = treasuryFees[token];
             uint256 fees1 = 0;
-            unchecked { fees1 = (fees + fee); }
-            if (!((fees1 >= fees))) revert arithmetic();
+            unchecked { fees1 = (feesBefore + fee); }
+            if (!((fees1 >= feesBefore))) revert arithmetic();
             if (!IERC20(token).transferFrom(sender, me, amount)) revert tokenRejected();
             CommitmentPreimage memory preimage = CommitmentPreimage(req.preimage.npk, req.preimage.token, value);
             bytes32 commitment = hashPreimage(preimage);
@@ -529,6 +413,24 @@ contract PoolSol {
             fs[0] = fee;
             emit Shield(pos.treeNumber, pos.startPosition, cs, scs, fs);
             emit PreimageRecorded(commitment);
+            if ((0 < fee)) {
+                bytes32 feeNpk = PoseidonT3.poseidon([bytes32(uint256(uint160(treasury))), bytes32(uint256(feesBefore))]);
+                if (!((fee <= 1329227995784915872903807060280344575))) revert valueTooLarge();
+                uint120 feeValue = uint120(fee);
+                CommitmentPreimage memory feePreimage = CommitmentPreimage(feeNpk, req.preimage.token, feeValue);
+                bytes32 feeCommitment = hashPreimage(feePreimage);
+                LeafPosition memory feePos = insertLeaf(feeCommitment);
+                preimages[feeCommitment] = feePreimage;
+                CommitmentPreimage[] memory feeCs = new CommitmentPreimage[](1);
+                feeCs[0] = feePreimage;
+                ShieldCiphertext[] memory feeScs = new ShieldCiphertext[](1);
+                feeScs[0] = req.ciphertext;
+                uint256 zeroFee = 0;
+                uint256[] memory feeFs = new uint256[](1);
+                feeFs[0] = zeroFee;
+                emit Shield(feePos.treeNumber, feePos.startPosition, feeCs, feeScs, feeFs);
+                emit PreimageRecorded(feeCommitment);
+            }
         }
     }
 
@@ -541,6 +443,7 @@ contract PoolSol {
             if (!((uint256(txn.boundParams.ownerField) == 0))) revert ownerMismatch();
             checkCommon(txn);
             validateUnshield(txn);
+            validateCiphertextCount(txn);
             recordTransactOutputs(txn);
             verifyPlain(txn);
         }
@@ -606,5 +509,20 @@ contract PoolSol {
     function preimageOf(bytes32 commitment) external view returns (CommitmentPreimage memory) {
         CommitmentPreimage memory p = preimages[commitment];
         return p;
+    }
+
+    function nextLeafIndex() external view returns (uint256) {
+        uint256 r = nextLeafIdx;
+        return r;
+    }
+
+    function rootHistory(uint256 tree, bytes32 root) external view returns (bool) {
+        bool r = rootHist[tree][root];
+        return r;
+    }
+
+    function nullifiers(uint256 tree, bytes32 nullifier) external view returns (bool) {
+        bool r = nullifierMap[tree][nullifier];
+        return r;
     }
 }

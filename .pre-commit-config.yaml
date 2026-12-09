@@ -3,7 +3,6 @@
 # Run: pre-commit install && pre-commit run --all-files
 # Never clobbered on re-run (template force=false).
 
-# src/nitro/ is vendored go-nitro (see README): kept byte-identical to upstream.
 # docs/references/nitro/sources/ holds retrieved specification copies: kept
 # byte-identical to their checksums in docs/references/nitro/README.md.
 # lib/ is the forge submodules (vendored dependencies). On the host they are git
@@ -11,7 +10,7 @@
 # runs in a container built from the judged commit, where fetch-submodules.sh
 # materializes them as plain files for forge; excluding lib/ keeps the gate from
 # linting or reformatting vendored sources, matching the host.
-exclude: ^(src/nitro/|docs/references/nitro/sources/|lib/)
+exclude: ^(docs/references/nitro/sources/|lib/)
 
 repos:
   # === Exophial-vendored gates ===
@@ -274,15 +273,23 @@ repos:
         language: system
         pass_filenames: false
         files: \.sol$|^foundry\.(toml|lock)$
-      - id: check-deployed-contract-sizes
-        name: EIP-170 deployed-contract size gate (24,576 B runtime)
-        entry: python3 scripts/check-deployed-contract-sizes.py --script script/Deploy.s.sol --limit 24576
-        language: system
-        pass_filenames: false
-        files: \.sol$|^foundry\.(toml|lock)$
-      - id: check-adjudicator-deploy-linked
-        name: real deploy on local anvil, libraries linked
-        entry: python3 scripts/check-adjudicator-deploy-linked.py --script script/Deploy.s.sol
-        language: system
-        pass_filenames: false
-        files: \.sol$|^foundry\.(toml|lock)$
+      # check-deployed-contract-sizes (EIP-170 gate, 24,576 B runtime) parses a forge deploy
+      # script's `new X(...)`/`deployCode(...)` calls to find the deployed-contract set; its own
+      # floor of >=3 deployed contracts (a sanity check against a script the parser silently
+      # matches nothing in) no longer holds for any forge script in this repository (Wave 3
+      # Charter cutover: script/Deploy.s.sol, the Opus deploy script, is deleted;
+      # script/LocalArmada.s.sol, the one surviving script, deploys nothing via those two
+      # patterns). The Charter custodian/adjudicator/ConsensusApp/pool/verifier deploy through
+      # env/reconciler/modules/armada_sol.py (raw creation bytecode, not a forge script) instead;
+      # every one of their real runtime sizes is well under the limit (AdjudicatorSol.sol 16382 B,
+      # PoolSol.sol 10913 B, Groth16Verifier.sol 5458 B, HubCustodianSol.sol 1898 B,
+      # ConsensusAppSol.sol 1595 B -- env/armada-sol/*-provenance.json's own runtimeLength
+      # fields), but this hook has no forge-script-based way left to check that automatically.
+      # Tracked as follow-up: size-check env/armada-sol/*.sol directly against
+      # `forge build --sizes --json`, not by parsing a deploy script.
+      # check-adjudicator-deploy-linked (real deploy on local anvil, libraries linked against
+      # script/Deploy.s.sol) is retired along with that Opus deploy script (Wave 3 Charter
+      # cutover): env/reconciler/tests/test_armada_sol_charter.py's own
+      # test_adjudicator_sol_vendored_and_runtime_verifies/test_deploy_frost_external_and_
+      # charter_hub_custodian now cover the equivalent concern (real PoseidonT3/FROSTExternal
+      # linking, proven against a live anvil deploy) for the Charter custodian/adjudicator.

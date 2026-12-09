@@ -31,6 +31,7 @@ contract Groth16Verifier {
     error icLengthMismatch();
     error inputOutsideField();
     error tooManyInputs();
+    error invalidKey();
 
     struct G1Point {
         uint256 x;
@@ -80,6 +81,7 @@ contract Groth16Verifier {
     function registerKey(ShapedKey memory k) external {
         if (msg.sender != feeAdmin) revert notFeeAdmin();
         if (sealed_) revert alreadySealed();
+        if (k.key.alpha1.x == 0) revert invalidKey();
         if (verificationKeys[k.nullifiers][k.commitments].alpha1.x != 0) revert keyAlreadySet();
         verificationKeys[k.nullifiers][k.commitments] = k.key;
     }
@@ -87,6 +89,7 @@ contract Groth16Verifier {
     function registerOwnedKey(ShapedKey memory k) external {
         if (msg.sender != feeAdmin) revert notFeeAdmin();
         if (sealed_) revert alreadySealed();
+        if (k.key.alpha1.x == 0) revert invalidKey();
         if (ownedVerificationKeys[k.nullifiers][k.commitments].alpha1.x != 0) revert keyAlreadySet();
         ownedVerificationKeys[k.nullifiers][k.commitments] = k.key;
     }

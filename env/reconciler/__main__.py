@@ -35,7 +35,6 @@ MODULE_ORDER = [
     "aave",
     "lido",
     "armada",
-    "armada_nitro",
     "metalex",
     "armada_sol",
     "funding",

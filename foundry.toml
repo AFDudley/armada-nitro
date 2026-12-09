@@ -40,6 +40,9 @@ libraries = [
     # tests that etch both pools' libraries in the same run never collide.
     "env/armada-sol/PoolSol.sol:PoseidonT3:0x0000000000000000000000000000000000e01503",
     "env/armada-sol/PoolSol.sol:PoseidonT4:0x0000000000000000000000000000000000e01504",
+    # env/armada-sol/AdjudicatorSol.sol declares its own PoseidonT3 too (full-Nitro-parity
+    # rebuild's `ownedNpk`), the same flattened-single-file reason as PoolSol.sol above.
+    "env/armada-sol/AdjudicatorSol.sol:PoseidonT3:0x00000000000000000000000000000000000e0503",
 ]
 
 # arn-831: the production fixturenet deploy (env/reconciler/modules/armada_nitro.py,

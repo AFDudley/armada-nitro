@@ -14,7 +14,7 @@ depositFromNote (reuse of env/gates/nitro-e2e/prepare.ts, so real proofs are use
 flag set), and re-reads the balance. The pool's token balance must NOT fall (Safety.lean's
 notedValue_conserved, the deposit instance). On a balance fall the driver reports FAIL and cites
 departure item 1 (departures-found.md): depositFromNote requires UnshieldType.NORMAL
-(ArmadaNitroAdjudicator.sol), so real ERC-20 leaves the pool -- an unshield, not a
+(env/armada-sol/AdjudicatorSol.sol), so real ERC-20 leaves the pool -- an unshield, not a
 contract-owned spend; the resulting commitment is never inserted as a leaf.
 """
 
@@ -128,7 +128,7 @@ def compute_outcome(job_result: dict[str, object]) -> dict[str, object]:
         result = "FAIL"
         departure = (
             "departure item 1 (departures-found.md): depositFromNote requires "
-            "UnshieldType.NORMAL (ArmadaNitroAdjudicator.sol), so real ERC-20 leaves the "
+            "UnshieldType.NORMAL (env/armada-sol/AdjudicatorSol.sol), so real ERC-20 leaves the "
             "pool -- an unshield, not a contract-owned spend; the resulting commitment is "
             "never inserted as a leaf."
         )

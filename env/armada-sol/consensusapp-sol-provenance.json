@@ -1,0 +1,16 @@
+{
+  "monorepoCommit": "16ecadc9b4fbd797744a9e357cc3e22403cb97b3",
+  "source": "armada-sol/out/ConsensusAppSol.sol",
+  "sourceSha256": "edd7418c372760e238e8a3f514131375316aa76afbe273d6067ef2684ba94756",
+  "solc": {
+    "version": "0.8.31",
+    "viaIR": true,
+    "optimizerRuns": 200,
+    "evmVersion": "shanghai"
+  },
+  "statement": "armada-sol/ArmadaSol/Bytecode/ConsensusApp/Code.lean",
+  "runtimeSha256": "2d395a60fa7afe2790f119db0636a6a6e40d805e6b1c62bc26edc6cbd790fe25",
+  "runtimeLength": 1595,
+  "links": {},
+  "immutables": {}
+}

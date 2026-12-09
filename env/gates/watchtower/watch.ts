@@ -11,7 +11,7 @@
 //
 // Inputs (env vars set by scenario.sh):
 //   WATCH_RPC            execution RPC (default http://127.0.0.1:8545)
-//   WATCH_ADJUDICATOR    the deployed ArmadaNitroAdjudicator address
+//   WATCH_ADJUDICATOR    the deployed Charter AdjudicatorSol address
 //   WATCH_CHANNEL        the demo channelId (bytes32, 0x...) -- the watcher filters on this,
 //                        the event's indexed topic, so a concurrent challenge on another channel
 //                        on the same adjudicator is ignored.

@@ -148,7 +148,7 @@ def _check_module_order() -> bool:
     if "metalex" not in MODULE_ORDER:
         return False
     idx = MODULE_ORDER.index("metalex")
-    for before in ("usdc", "armada", "armada_nitro"):
+    for before in ("usdc", "armada"):
         if before not in MODULE_ORDER or MODULE_ORDER.index(before) >= idx:
             return False
     return "funding" in MODULE_ORDER and idx < MODULE_ORDER.index("funding")
