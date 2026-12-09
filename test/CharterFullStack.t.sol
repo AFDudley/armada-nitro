@@ -16,7 +16,7 @@ import {IShieldModule} from 'armada/privacy-pool/interfaces/IShieldModule.sol';
  * Charter contracts together: `PoolSol.sol` + `Groth16Verifier.sol` (env/armada-sol/,
  * armada-laconic-mono @ bc547cbcb), `HubCustodianSol.sol` (armada-laconic-mono @ 67d4732fa, a
  * real FROST-only custodian), `ConsensusAppSol.sol` (armada-laconic-mono @ 16ecadc9b) and
- * `AdjudicatorSol.sol` (armada-laconic-mono @ dd7013359, the full-Nitro-parity, note-native
+ * `AdjudicatorSol.sol` (armada-laconic-mono @ 109790cd1, the full-Nitro-parity, note-native
  * channel adjudicator). ZERO Opus contracts, ZERO delegate ECDSA keys, ZERO `fallback()`
  * dispatch, ZERO `PayoutHelper`, ZERO legacy `whoSignedWhat`.
  *
@@ -302,7 +302,11 @@ contract CharterFullStackTest is Test {
             metadata: ''
         });
         AdjudicatorSol.SingleAssetExit[] memory outcome = new AdjudicatorSol.SingleAssetExit[](1);
-        outcome[0] = AdjudicatorSol.SingleAssetExit({asset: address(usdc), assetMetadata: '', allocations: allocations});
+        outcome[0] = AdjudicatorSol.SingleAssetExit({
+            asset: address(usdc),
+            assetMetadata: AdjudicatorSol.AssetMetadata({assetType: AdjudicatorSol.AssetType.defaultAsset, metadata: ''}),
+            allocations: allocations
+        });
         bytes memory outcomeBytes = abi.encode(outcome);
         bytes32 outcomeHash = keccak256(outcomeBytes);
         AdjudicatorSol.VariablePart memory vp =
@@ -391,14 +395,16 @@ contract CharterFullStackTest is Test {
         adjudicator.challenge(fp, proof, candidate, _aliceSig(keccak256(abi.encode(h, 'forceMove'))));
     }
 
-    /// @dev The REAL `ConsensusAppSol.sol` cannot yet serve as AdjudicatorSol's `appDefinition`:
-    /// a cross-artifact selector mismatch, documented in detail in
-    /// test/AdjudicatorSol.t.sol's own `test_realConsensusAppSol_selectorDoesNotMatchAdjudicator`.
-    /// Even a genuinely unanimous (alice + real FROST hub) candidate against the real
-    /// `ConsensusAppSol` as `appDefinition` reverts `notSupported` here, for that reason -- NOT
-    /// because this file's own dual-authorization wiring is wrong (Step C's `conclude` above,
-    /// which never calls `appDefinition`, proves that independently).
-    function test_challenge_viaRealConsensusAppSol_selectorMismatchRejectsEvenUnanimous() public {
+    /// @notice `armada-laconic-mono` @ `109790cd1` unified `ConsensusAppSol.sol`'s and
+    /// `AdjudicatorSol.sol`'s `SingleAssetExit.assetMetadata` onto one shared Lean-declared
+    /// `struct AssetMetadata` type, so the REAL `ConsensusAppSol` now serves as a genuinely
+    /// working `appDefinition` for this REAL `AdjudicatorSol` (test/AdjudicatorSol.t.sol's own
+    /// `test_challenge_checkpoint_conclude_viaRealConsensusAppSol` drives the full
+    /// `challenge`/`checkpoint`/`conclude` lifecycle against it). A genuinely unanimous (alice +
+    /// real FROST hub) candidate against the real `ConsensusAppSol` as `appDefinition` now
+    /// succeeds here too -- this file's own dual-authorization wiring (Step C's `conclude`
+    /// above, which never calls `appDefinition`, already proves that independently).
+    function test_challenge_viaRealConsensusAppSol_succeedsWhenUnanimous() public {
         AdjudicatorSol.FixedPart memory fp = AdjudicatorSol.FixedPart({
             participants: _participants(),
             channelNonce: 1,
@@ -420,8 +426,13 @@ contract CharterFullStackTest is Test {
             AdjudicatorSol.SignedVariablePart({variablePart: vp, sigs: sigs});
         AdjudicatorSol.SignedVariablePart[] memory proof = new AdjudicatorSol.SignedVariablePart[](0);
 
-        vm.expectRevert(AdjudicatorSol.notSupported.selector);
+        vm.expectEmit(true, false, false, false, address(adjudicator));
+        emit AdjudicatorSol.ChallengeRegistered(channelId, 0, proof, candidate);
         adjudicator.challenge(fp, proof, candidate, _aliceSig(keccak256(abi.encode(h, 'forceMove'))));
+
+        (uint256 turnNumRecord, uint256 finalizesAt, ) = _statusOf(channelId);
+        assertEq(turnNumRecord, 1);
+        assertGt(finalizesAt, 0);
     }
 
     function _participants() internal view returns (address[] memory participants) {

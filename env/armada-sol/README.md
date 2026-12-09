@@ -105,29 +105,27 @@ implementation (`armada-sol/ArmadaSol/ConsensusAppContract.lean`, Blanc-verified
 `_deploy_consensus_app()` in `env/reconciler/modules/armada_sol.py` deploys it once, in the same
 `charterHubCustodianGroupKeyFile`-gated branch as the custodian/adjudicator below.
 
-**Known cross-artifact defect (found while vendoring, not fixable by hand-editing either
-do-not-edit Charter output):** `ConsensusAppSol.sol` and `AdjudicatorSol.sol` below were emitted
-from two different armada-laconic-mono feature branches, and their `SingleAssetExit.assetMetadata`
-field types disagree (`ConsensusAppSol`'s is `struct AssetMetadata { AssetType; bytes; }`,
-`AdjudicatorSol`'s own is plain `bytes`), so `ConsensusAppSol.stateIsSupported`'s real compiled
-selector (`0x9936d812`) does not match the selector `AdjudicatorSol.checkSupported`'s hardcoded
-`staticcall` targets (`0x96444bcf`) -- `ConsensusAppSol` cannot currently serve as a working
-`appDefinition` for this `AdjudicatorSol`. `test/AdjudicatorSol.t.sol`'s own
-`test_realConsensusAppSol_selectorDoesNotMatchAdjudicator` (and
-`test/CharterFullStack.t.sol`'s `test_challenge_viaRealConsensusAppSol_selectorMismatchRejects
-EvenUnanimous`) document this with a live `forge test`; every other `challenge`/`checkpoint` test
-uses a test-only `TestConsensusApp` (declared directly against `AdjudicatorSol`'s own types, same
-selector, same unanimous-consensus semantics) instead. Fixing this requires armada-laconic-mono to
-re-emit both contracts from one shared Charter interface declaration.
+`ConsensusAppSol.sol` and `AdjudicatorSol.sol` below share one Lean-declared
+`SingleAssetExit.assetMetadata` struct (`struct AssetMetadata { AssetType assetType; bytes
+metadata; }`, armada-laconic-mono @ `109790cd1` unified the two contracts' previously-disagreeing
+shapes onto `ArmadaSol.ConsensusApp.AssetMetadata`), so `ConsensusAppSol.stateIsSupported`'s real
+compiled selector (`0x9936d812`) matches `AdjudicatorSol.checkSupported`'s hardcoded `staticcall`
+target exactly: the REAL `ConsensusAppSol` serves as a genuinely working `appDefinition` for this
+`AdjudicatorSol`. `test/AdjudicatorSol.t.sol`'s own
+`test_challenge_checkpoint_conclude_viaRealConsensusAppSol` and `test/CharterFullStack.t.sol`'s
+`test_challenge_viaRealConsensusAppSol_succeedsWhenUnanimous` exercise this live with a real
+`forge test`, zero mock app; every other `challenge`/`checkpoint` test still uses a test-only
+`TestConsensusApp` (declared directly against `AdjudicatorSol`'s own types, same selector, same
+unanimous-consensus semantics) for lighter-weight unanimity/rejection coverage.
 
 # AdjudicatorSol
 
 `AdjudicatorSol.sol` is the full-Nitro-parity, note-native Charter channel adjudicator
 armada-laconic-mono emits from its Lean/Charter declaration
 (`armada-sol/ArmadaSol/AdjudicatorContract.lean`). The file is a copy of
-`armada-sol/out/AdjudicatorSol.sol` (armada-laconic-mono @ `dd7013359`, with
-`w2-adjudicator-machine-and-statements`' `"forceMove"` challenger-digest fix over the first
-`dd7013359` build -- a 33-byte, invalid-`bytes32` literal replaced with the real ASCII string);
+`armada-sol/out/AdjudicatorSol.sol` (armada-laconic-mono @ `109790cd1`, which unified
+`SingleAssetExit.assetMetadata` onto the same shared type `ConsensusAppSol.sol` uses, over
+`w2-adjudicator-machine-and-statements`' `"forceMove"` challenger-digest fix);
 do not edit it here. Full Nitro parity: `channelNonce`, multi-asset `SingleAssetExit[]` +
 `assetIndex`, `appDefinition` + `IForceMoveApp`-shaped `stateIsSupported` staticcall,
 `SignedVariablePart`/`RecoveredVariablePart.signedBy` bitmask recovery (never legacy
@@ -161,11 +159,13 @@ armada module's own real PoseidonT3, and configured with a target's `charterAdju
 resolved to live addresses by `_resolve_asset()`, never literal addresses baked into target config
 ahead of deploy); `verify()` checks `_check_runtime` plus that `pool()` and `isAsset(...)` on the
 live contract match the manifest. `test/AdjudicatorSol.t.sol` is the Foundry integration suite: it
-deploys the real `FROSTExternal`, Charter `HubCustodianSol` (a real 2-of-3 FROST group), a
-test-only `TestConsensusApp` as `appDefinition` (see the ConsensusAppSol section above), and Charter
-`AdjudicatorSol` together, and exercises the view getters, the dual EOA-ECDSA/FROST-EIP-1271
-channel-authorized ForceMove lifecycle (`challenge`/`checkpoint`/`conclude`), and the `transfer`/
-`depositFromNote` guard reverts. `test/CharterFullStack.t.sol` goes further: it deploys all four
+deploys the real `FROSTExternal`, Charter `HubCustodianSol` (a real 2-of-3 FROST group), the real
+Charter `ConsensusAppSol` and a lighter-weight test-only `TestConsensusApp` (see the ConsensusAppSol
+section above) as `appDefinition`, and Charter `AdjudicatorSol` together, and exercises the view
+getters, the dual EOA-ECDSA/FROST-EIP-1271 channel-authorized ForceMove lifecycle
+(`challenge`/`checkpoint`/`conclude`, against both the real `ConsensusAppSol` and `TestConsensusApp`
+appDefinitions), and the `transfer`/`depositFromNote` guard reverts.
+`test/CharterFullStack.t.sol` goes further: it deploys all four
 real Charter contracts (PoolSol, Groth16Verifier, HubCustodianSol, ConsensusAppSol, AdjudicatorSol)
 together and drives the note-native lifecycle -- shield (real pool), note-native deposit, dual
 EOA/FROST `conclude` (real fingerprint, zero `vm.store`), `transfer` -- through an honest

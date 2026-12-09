@@ -74,6 +74,7 @@ contract AdjudicatorSol {
     event Checkpointed(bytes32 indexed channelId, uint48 newTurnNumRecord);
     event ChallengeCleared(bytes32 indexed channelId, uint48 newTurnNumRecord);
     event Concluded(bytes32 indexed channelId, uint256 finalizesAt);
+    enum AssetType { defaultAsset, erc721, erc1155, qualified }
     enum TokenType { erc20, erc721, erc1155 }
     enum UnshieldType { none, normal, redirect }
     struct SignedVariablePart {
@@ -88,8 +89,12 @@ contract AdjudicatorSol {
     }
     struct SingleAssetExit {
         address asset;
-        bytes assetMetadata;
+        AssetMetadata assetMetadata;
         Allocation[] allocations;
+    }
+    struct AssetMetadata {
+        AssetType assetType;
+        bytes metadata;
     }
     struct Allocation {
         bytes32 destination;
@@ -283,7 +288,7 @@ contract AdjudicatorSol {
         RecoveredVariablePart memory recoveredCandidate = recoverVariablePart(channelId, fixedPart.participants, candidate);
         if ((proof.length == 0)) {
             RecoveredVariablePart[] memory recoveredProof = new RecoveredVariablePart[](0);
-            (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x96444bcf), fixedPart, recoveredProof, recoveredCandidate));
+            (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x9936d812), fixedPart, recoveredProof, recoveredCandidate));
             if (ok) {
                 bool supported = abi.decode(out, (bool));
                 return supported;
@@ -297,7 +302,7 @@ contract AdjudicatorSol {
                 RecoveredVariablePart memory r0 = recoverVariablePart(channelId, fixedPart.participants, p0);
                 RecoveredVariablePart[] memory recoveredProof = new RecoveredVariablePart[](1);
                 recoveredProof[0] = r0;
-                (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x96444bcf), fixedPart, recoveredProof, recoveredCandidate));
+                (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x9936d812), fixedPart, recoveredProof, recoveredCandidate));
                 if (ok) {
                     bool supported = abi.decode(out, (bool));
                     return supported;
@@ -315,7 +320,7 @@ contract AdjudicatorSol {
                     RecoveredVariablePart[] memory recoveredProof = new RecoveredVariablePart[](2);
                     recoveredProof[0] = r0;
                     recoveredProof[1] = r1;
-                    (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x96444bcf), fixedPart, recoveredProof, recoveredCandidate));
+                    (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x9936d812), fixedPart, recoveredProof, recoveredCandidate));
                     if (ok) {
                         bool supported = abi.decode(out, (bool));
                         return supported;
@@ -336,7 +341,7 @@ contract AdjudicatorSol {
                     recoveredProof[0] = r0;
                     recoveredProof[1] = r1;
                     recoveredProof[2] = r2;
-                    (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x96444bcf), fixedPart, recoveredProof, recoveredCandidate));
+                    (bool ok, bytes memory out) = fixedPart.appDefinition.staticcall(abi.encodeWithSelector(bytes4(0x9936d812), fixedPart, recoveredProof, recoveredCandidate));
                     if (ok) {
                         bool supported = abi.decode(out, (bool));
                         return supported;

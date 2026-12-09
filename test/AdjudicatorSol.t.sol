@@ -11,15 +11,16 @@ import {ConsensusAppSol} from 'env/armada-sol/ConsensusAppSol.sol';
 /**
  * @dev A minimal test-only `appDefinition`: unanimous-consensus `stateIsSupported`, declared
  * directly against `AdjudicatorSol`'s own `FixedPart`/`RecoveredVariablePart` types so solc
- * computes the SAME selector (`0x96444bcf`) `AdjudicatorSol.checkSupported`'s hardcoded
- * `staticcall` targets -- unlike the REAL vendored `ConsensusAppSol.sol` (armada-laconic-mono @
- * 16ecadc9b), whose own `RecoveredVariablePart.variablePart.outcome[].assetMetadata` is a
- * `struct AssetMetadata` (not `bytes`, AdjudicatorSol's own shape), giving it a DIFFERENT real
- * compiled selector (`0x9936d812`) -- a genuine cross-artifact mismatch between the two
- * independently Charter-emitted contracts (confirmed via `forge inspect` on both; see
- * `test_realConsensusAppSol_selectorDoesNotMatchAdjudicator` below), not a defect this worktree
- * can fix by hand-editing either vendored, do-not-edit Charter output. Reported upstream;
- * tracked for a armada-laconic-mono re-emission of both contracts from one shared interface.
+ * computes the SAME selector (`0x9936d812`) `AdjudicatorSol.checkSupported`'s hardcoded
+ * `staticcall` targets -- the REAL vendored `ConsensusAppSol.sol` (armada-laconic-mono @
+ * 109790cd1) now compiles to the identical selector too, since both contracts' nested
+ * `SingleAssetExit.assetMetadata` share one Lean-declared `struct AssetMetadata` type (the two
+ * Charter-emitted contracts previously disagreed on this field's shape; armada-laconic-mono @
+ * 109790cd1 unified it). Most tests below still use this lighter-weight stand-in for
+ * unanimity/rejection coverage that does not need the real app;
+ * `test_challenge_checkpoint_conclude_viaRealConsensusAppSol` below drives the full
+ * `challenge`/`checkpoint`/`conclude` lifecycle against the REAL `ConsensusAppSol` instead,
+ * zero mock app.
  */
 contract TestConsensusApp {
     function stateIsSupported(
@@ -35,8 +36,9 @@ contract TestConsensusApp {
 
 /**
  * @notice Full-stack integration test for the REAL Charter-emitted, full-Nitro-parity, note-native
- * `AdjudicatorSol.sol` (env/armada-sol/AdjudicatorSol.sol, armada-laconic-mono @ dd7013359 ->
- * machine-and-statements' `"forceMove"` fix -- env/armada-sol/adjudicator-sol-provenance.json),
+ * `AdjudicatorSol.sol` (env/armada-sol/AdjudicatorSol.sol, armada-laconic-mono @ 109790cd1 ->
+ * unified `SingleAssetExit.assetMetadata` with `ConsensusAppSol.sol` -- env/armada-sol/
+ * adjudicator-sol-provenance.json),
  * deployed live alongside the REAL Charter `HubCustodianSol.sol` (a genuine 2-of-3 FROST group),
  * the real `FROSTExternal`, the vendored Charter `PoolSol.sol`, and the real Charter
  * `ConsensusAppSol.sol` as `appDefinition` -- ZERO delegate ECDSA keys, ZERO `ChannelAuth` stub,
@@ -160,35 +162,76 @@ contract AdjudicatorSolTest is Test {
         assertEq(adjudicator.getChannelId(fp), _channelId(fp));
     }
 
-    /// @dev Documents a real cross-artifact defect found while vendoring: the REAL
-    /// `ConsensusAppSol.sol` cannot currently serve as a working `appDefinition` for this REAL
-    /// `AdjudicatorSol.sol` -- `checkSupported`'s hardcoded `staticcall` selector (`0x96444bcf`)
-    /// does not match `ConsensusAppSol.stateIsSupported`'s own real compiled selector
-    /// (`0x9936d812`, `forge inspect env/armada-sol/ConsensusAppSol.sol:ConsensusAppSol methods`),
-    /// because `ConsensusAppSol`'s `SingleAssetExit.assetMetadata` is a `struct AssetMetadata`
-    /// where `AdjudicatorSol`'s own is plain `bytes`. Every other test below uses
-    /// `TestConsensusApp` (this file's own, declared directly against AdjudicatorSol's types) as
-    /// `appDefinition` instead, to exercise AdjudicatorSol's OWN `challenge`/`checkpoint` logic
-    /// without being blocked by this upstream mismatch.
-    function test_realConsensusAppSol_selectorDoesNotMatchAdjudicator() public {
+    /// @notice `armada-laconic-mono` @ `109790cd1` unified `ConsensusAppSol.sol`'s and
+    /// `AdjudicatorSol.sol`'s `SingleAssetExit.assetMetadata` onto one shared Lean-declared
+    /// `struct AssetMetadata` type, so `ConsensusAppSol.stateIsSupported`'s real compiled
+    /// selector (`0x9936d812`, `forge inspect env/armada-sol/ConsensusAppSol.sol:ConsensusAppSol
+    /// methods`) now matches `AdjudicatorSol.checkSupported`'s own hardcoded `staticcall` target
+    /// exactly -- the REAL `ConsensusAppSol` now serves as a genuinely working `appDefinition`
+    /// for this REAL `AdjudicatorSol`, zero mock app. Drives `challenge` -> `checkpoint` ->
+    /// `conclude` against it end to end, with a real unanimous (alice ECDSA + hub FROST)
+    /// candidate at every step.
+    function test_challenge_checkpoint_conclude_viaRealConsensusAppSol() public {
         AdjudicatorSol.FixedPart memory fp = _fixedPartFor(address(consensusApp), 1000);
         bytes32 channelId = _channelId(fp);
-        AdjudicatorSol.VariablePart memory vp = _variablePart(1, false);
-        bytes32 h = _stateHash(channelId, vp);
-        AdjudicatorSol.ChannelSignature[] memory sigs = new AdjudicatorSol.ChannelSignature[](2);
-        sigs[0] = _aliceSig(h);
-        sigs[1] = _hubSig(h);
-        AdjudicatorSol.SignedVariablePart memory candidate =
-            AdjudicatorSol.SignedVariablePart({variablePart: vp, sigs: sigs});
-        AdjudicatorSol.SignedVariablePart[] memory proof = new AdjudicatorSol.SignedVariablePart[](0);
-        AdjudicatorSol.ChannelSignature memory challengerSig = _aliceSig(keccak256(abi.encode(h, 'forceMove')));
 
-        // Even with a genuinely unanimous (alice + real FROST hub) candidate, the mismatched
-        // selector means `fixedPart.appDefinition.staticcall(...)` never reaches ConsensusAppSol's
-        // real function body at all (`ok == false` from the unmatched-selector revert), so
-        // `checkSupported` returns `false` and `challenge` reverts `notSupported`.
-        vm.expectRevert(AdjudicatorSol.notSupported.selector);
-        adjudicator.challenge(fp, proof, candidate, challengerSig);
+        // challenge: turnNum 1, unanimous, empty proof -- ConsensusAppSol.stateIsSupported
+        // requires proof.length == 0 and candidate.signedBy == the full participant mask.
+        AdjudicatorSol.VariablePart memory vp1 = _variablePart(1, false);
+        bytes32 h1 = _stateHash(channelId, vp1);
+        AdjudicatorSol.ChannelSignature[] memory sigs1 = new AdjudicatorSol.ChannelSignature[](2);
+        sigs1[0] = _aliceSig(h1);
+        sigs1[1] = _hubSig(h1);
+        AdjudicatorSol.SignedVariablePart memory candidate1 =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp1, sigs: sigs1});
+        AdjudicatorSol.SignedVariablePart[] memory proof = new AdjudicatorSol.SignedVariablePart[](0);
+
+        vm.expectEmit(true, false, false, false, address(adjudicator));
+        emit AdjudicatorSol.ChallengeRegistered(channelId, 0, proof, candidate1);
+        adjudicator.challenge(fp, proof, candidate1, _aliceSig(keccak256(abi.encode(h1, 'forceMove'))));
+
+        (uint256 turnNumRecordAfterChallenge, uint256 finalizesAtAfterChallenge, ) =
+            _statusOf(address(adjudicator), channelId);
+        assertEq(turnNumRecordAfterChallenge, 1);
+        assertGt(finalizesAtAfterChallenge, 0);
+
+        // checkpoint: turnNum 2, unanimous, empty proof -- clears the outstanding challenge.
+        AdjudicatorSol.VariablePart memory vp2 = _variablePart(2, false);
+        bytes32 h2 = _stateHash(channelId, vp2);
+        AdjudicatorSol.ChannelSignature[] memory sigs2 = new AdjudicatorSol.ChannelSignature[](2);
+        sigs2[0] = _aliceSig(h2);
+        sigs2[1] = _hubSig(h2);
+        AdjudicatorSol.SignedVariablePart memory candidate2 =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp2, sigs: sigs2});
+
+        vm.expectEmit(true, false, false, true, address(adjudicator));
+        emit AdjudicatorSol.ChallengeCleared(channelId, 2);
+        adjudicator.checkpoint(fp, proof, candidate2);
+
+        (uint256 turnNumRecordAfterCheckpoint, uint256 finalizesAtAfterCheckpoint, ) =
+            _statusOf(address(adjudicator), channelId);
+        assertEq(turnNumRecordAfterCheckpoint, 2);
+        assertEq(finalizesAtAfterCheckpoint, 0);
+
+        // conclude: a final state, unanimous -- `conclude` never calls `appDefinition`, but is
+        // exercised here on the SAME real-ConsensusAppSol channel to close the full
+        // challenge/checkpoint/conclude lifecycle against it end to end.
+        AdjudicatorSol.VariablePart memory vp3 = _variablePart(3, true);
+        bytes32 h3 = _stateHash(channelId, vp3);
+        AdjudicatorSol.ChannelSignature[] memory sigs3 = new AdjudicatorSol.ChannelSignature[](2);
+        sigs3[0] = _aliceSig(h3);
+        sigs3[1] = _hubSig(h3);
+        AdjudicatorSol.SignedVariablePart memory candidate3 =
+            AdjudicatorSol.SignedVariablePart({variablePart: vp3, sigs: sigs3});
+
+        vm.expectEmit(true, false, false, true, address(adjudicator));
+        emit AdjudicatorSol.Concluded(channelId, block.timestamp);
+        adjudicator.conclude(fp, candidate3);
+
+        (uint256 turnNumRecordAfterConclude, uint256 finalizesAtAfterConclude, ) =
+            _statusOf(address(adjudicator), channelId);
+        assertEq(turnNumRecordAfterConclude, 0);
+        assertEq(finalizesAtAfterConclude, block.timestamp);
     }
 
     // ---- challenge --------------------------------------------------------------------------
@@ -474,7 +517,11 @@ contract AdjudicatorSolTest is Test {
             metadata: ''
         });
         AdjudicatorSol.SingleAssetExit[] memory outcome = new AdjudicatorSol.SingleAssetExit[](1);
-        outcome[0] = AdjudicatorSol.SingleAssetExit({asset: usdc, assetMetadata: '', allocations: allocations});
+        outcome[0] = AdjudicatorSol.SingleAssetExit({
+            asset: usdc,
+            assetMetadata: AdjudicatorSol.AssetMetadata({assetType: AdjudicatorSol.AssetType.defaultAsset, metadata: ''}),
+            allocations: allocations
+        });
         bytes memory outcomeBytes = abi.encode(outcome);
         AdjudicatorSol.VariablePart memory vp =
             AdjudicatorSol.VariablePart({outcome: outcome, appData: '', turnNum: 1, isFinal: true});
@@ -629,7 +676,7 @@ contract AdjudicatorSolTest is Test {
         return
             AdjudicatorSol.SingleAssetExit({
                 asset: asset,
-                assetMetadata: '',
+                assetMetadata: AdjudicatorSol.AssetMetadata({assetType: AdjudicatorSol.AssetType.defaultAsset, metadata: ''}),
                 allocations: new AdjudicatorSol.Allocation[](0)
             });
     }
