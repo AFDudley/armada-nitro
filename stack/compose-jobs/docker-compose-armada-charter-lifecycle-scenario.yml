@@ -1,0 +1,40 @@
+services:
+  armada-charter-lifecycle-scenario:
+    image: cerc/armada-nitro-env:${ARMADA_IMAGE_TAG}
+    # One scenario for HubCustodianSol's real FROST execute() and AdjudicatorSol/ConsensusAppSol's
+    # real challenge -> checkpoint -> conclude lifecycle (env/gates/armada-charter-lifecycle/
+    # scenarios.ts), against the Charter contracts the armada_sol reconciler module deployed.
+    # Like armada-sol-scenario, the job runs on the deployment's own docker network and reaches
+    # geth by its compose service name, and frost-signer (baked into this same image, same
+    # Dockerfile stage armada-frost-keygen uses) signs with the real key shares that job wrote.
+    working_dir: /src/armada-nitro/env
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -e
+
+        python3 -m reconciler \
+          --target /src/armada-nitro/env/targets/fixturenet.json --rpc "$${HUB_RPC}" \
+          --state /env --key-file /env/deployer.key --only armada_sol --verify-only
+
+        mkdir -p /src/armada-poc/scripts/gates
+        cp /src/armada-nitro/env/gates/armada-charter-lifecycle/scenarios.ts /src/armada-poc/scripts/gates/armada-charter-lifecycle-scenarios.ts
+        cp /src/armada-nitro/env/gates/adjudicator-abi.ts /src/armada-poc/scripts/gates/adjudicator-abi.ts
+        cd /src/armada-poc
+        DEPLOY_ENV=local CCTP_MODE=real npx hardhat run scripts/gates/armada-charter-lifecycle-scenarios.ts --network hub
+    environment:
+      MANIFEST_PATH: ${MANIFEST_PATH:-/env/manifest.json}
+      HUB_RPC: ${HUB_RPC:-http://armada-fixturenet-geth:8545}
+      FORGE_OUT_DIR: ${FORGE_OUT_DIR:-/src/armada-nitro/out}
+      FROST_SHARE_DIR: ${FROST_SHARE_DIR:-/env}
+      FROST_SIGNER: ${FROST_SIGNER:-frost-signer}
+    volumes:
+      - armada_env:/env
+
+volumes:
+  armada_env:
+
+# The project network's options, as stack/compose/docker-compose-armada-fixturenet.yml sets them.
+networks:
+  default:
+    enable_ipv6: true

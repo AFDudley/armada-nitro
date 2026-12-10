@@ -23,3 +23,4 @@ jobs:
   - R2-reclaim-conserves
   - armada-assets-e2e-manifest
   - armada-sol-scenario
+  - armada-charter-lifecycle-scenario
