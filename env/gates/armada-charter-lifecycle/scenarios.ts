@@ -345,6 +345,43 @@ async function main() {
     return undefined;
   }
 
+  /** A real staticcall first (an `eth_call`, which the node returns revert DATA for, unlike
+   * hardhat's `eth_estimateGas` wrapping, which surfaces only an opaque "execution reverted"),
+   * decoded against `adjudicator.interface`'s own custom errors -- AdjudicatorSol's own
+   * `poolCallFailed()` swallows PoolSol's inner revert reason (no data forwarded), so the
+   * BEST available diagnostic here is "which of AdjudicatorSol's OWN checks rejected this
+   * call", which this surfaces loudly instead of leaving a step to fail opaquely. Only once
+   * the static call succeeds does this broadcast the real transaction.
+   */
+  async function callAndSend(
+    contract: ethers.Contract,
+    fn: string,
+    args: readonly unknown[],
+  ): Promise<ethers.ContractTransactionReceipt> {
+    const bound = contract.getFunction(fn);
+    try {
+      await bound.staticCall(...args);
+    } catch (err) {
+      const e = err as {
+        shortMessage?: string;
+        reason?: string;
+        data?: string;
+        revert?: { name: string; args: unknown[] };
+      };
+      const decoded =
+        e.revert?.name ??
+        (e.data ? adjudicator.interface.parseError(e.data)?.name : undefined) ??
+        (e.data ? poolIface.parseError(e.data)?.name : undefined);
+      throw new Error(
+        `${fn} staticCall reverted: decoded=${decoded ?? "<undecoded>"} reason=${e.reason ?? "<none>"} ` +
+          `shortMessage=${e.shortMessage ?? String(err)} data=${e.data ?? "<none>"}`,
+      );
+    }
+    const receipt = await (await bound(...args)).wait();
+    if (!receipt || receipt.status !== 1) throw new Error(`${fn}: tx reverted`);
+    return receipt;
+  }
+
   const signers = await ethers.getSigners();
   const byAddress = (a: string) => {
     const s = signers.find((x) => x.address.toLowerCase() === a.toLowerCase());
@@ -613,19 +650,16 @@ async function main() {
       // in place. `toArray(true)` deep-converts every nested Result (including the nested
       // Transaction/BoundParams/SnarkProof tuples) into a plain, mutable array first.
       const decodedTransactions = (decoded[0] as ethers.Result).toArray(true);
-      const adjudicatorWithSigner = adjudicator.connect(
-        broadcaster,
-      ) as typeof adjudicator;
-      const receipt = await (
-        await adjudicatorWithSigner.getFunction("depositFromNote")(
+      const receipt = await callAndSend(
+        adjudicator.connect(broadcaster) as typeof adjudicator,
+        "depositFromNote",
+        [
           ledgerChannelId,
           expectedHeld,
           toBig(depositRandomHex),
           decodedTransactions,
-        )
-      ).wait();
-      if (!receipt || receipt.status !== 1)
-        throw new Error("depositFromNote: tx reverted");
+        ],
+      );
       const transactLog = findPoolEvent(receipt, (e) => e.name === "Transact");
       if (!transactLog)
         throw new Error("depositFromNote: no Transact event in the receipt");
@@ -1005,17 +1039,17 @@ async function main() {
           ],
         },
       ];
-      const receipt = await (
-        await adjudicator.connect(broadcaster).getFunction("reclaim")(
+      const receipt = await callAndSend(
+        adjudicator.connect(broadcaster) as typeof adjudicator,
+        "reclaim",
+        [
           reclaimArgs,
           encodeOutcome(newSourceOutcome),
           0n, // sourceRandom -- unused on-chain: newSourceHeld == 0 (full reclaim, no ledger remainder)
           toBig(reclaimTargetRandomHex),
           decodedTransactions,
-        )
-      ).wait();
-      if (!receipt || receipt.status !== 1)
-        throw new Error("reclaim: tx reverted");
+        ],
+      );
       const log = parseEvent(receipt, "Reclaimed");
       if (!log) throw new Error("reclaim: no Reclaimed event");
       const sourceHeldAfter: bigint = await adjudicator.heldValue(
@@ -1120,8 +1154,10 @@ async function main() {
         calldata.data,
       );
       const decodedTransactions = (decoded[0] as ethers.Result).toArray(true);
-      const receipt = await (
-        await adjudicator.connect(broadcaster).getFunction("transfer")(
+      const receipt = await callAndSend(
+        adjudicator.connect(broadcaster) as typeof adjudicator,
+        "transfer",
+        [
           0n, // assetIndex
           virtualChannelId,
           encodeOutcome(virtualFinalOutcome),
@@ -1129,10 +1165,8 @@ async function main() {
           [], // indices -- not supported, always empty
           0n, // remainderRandom -- unused: remainder == 0 (Alice's allocation absorbs the full surplus)
           decodedTransactions,
-        )
-      ).wait();
-      if (!receipt || receipt.status !== 1)
-        throw new Error("transfer: tx reverted");
+        ],
+      );
       const log = parseEvent(receipt, "AllocationUpdated");
       if (!log) throw new Error("transfer: no AllocationUpdated event");
       const virtualHeldAfter: bigint = await adjudicator.heldValue(
