@@ -105,8 +105,11 @@ def _sha256_file(path: Path) -> str:
 
 def _ensure_circuits_fetched() -> None:
     """The circuits are baked into the image (see module docstring point 2); this only
-    verifies them, and never downloads at job time."""
+    verifies them, and never downloads at job time. Owned shapes (armada_sol.py's
+    `_vk_value(owned=True)`) are baked in and verified the same way -- see
+    reconciler.modules._circuits.fetch_owned()/verify_owned()."""
     _circuits.verify()
+    _circuits.verify_owned()
 
 
 def _run_hardhat(script: str, env: dict[str, str]) -> str:

@@ -25,6 +25,11 @@ services:
     environment:
       MANIFEST_PATH: ${MANIFEST_PATH:-/env/manifest.json}
       HUB_RPC: ${HUB_RPC:-http://armada-fixturenet-geth:8545}
+      # @armada/sdk's /node, /prover, /internal subpaths need package.json `exports`-aware module
+      # resolution to find their types; armada-poc's vendored tsconfig.json uses the classic
+      # ("Node") strategy, which ignores `exports` -- this overrides ONLY module resolution for
+      # ts-node's run of this one script (env/gates/armada-sol/scenarios.ts's own import comment).
+      TS_NODE_COMPILER_OPTIONS: '{"moduleResolution":"bundler"}'
       # With ts-node's V8 compile cache (v8-compile-cache-lib), the prover's worker threads abort
       # with "Fatal error ... unreachable code" in V8's code-cache deserializer on this image.
       DISABLE_V8_COMPILE_CACHE: "1"

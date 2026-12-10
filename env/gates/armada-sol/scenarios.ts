@@ -46,24 +46,26 @@
  *      right after the note's own leaf -- the independent tree below interleaves a fee leaf after
  *      every main leaf to match. After the batch, `pool.merkleRoot()` (a real view call) must
  *      equal that independently computed root.
- *   3. transact: a real Groth16 proof of a private transfer, made by Armada's SDK, shielded into
- *      and scanned directly from PoolSol itself (not a separate Armada pool): the engine loads
- *      PoolSol as its network (`engine.loadNetwork(chain, poolSol, ...)`, called directly rather
- *      than through armada-poc's loadNetworkIntoEngine wrapper -- see the call site comment),
- *      shields the transfer's input note into PoolSol through the same real `shield` call
- *      scenario 2 uses,
- *      and the SDK's own scan picks up PoolSol's `Shield`/`Nullified`/`Transact` logs to build a
- *      proof whose Merkle root is PoolSol's own current root. The SDK encodes Railgun's
- *      `transact` (selector d8ae136a); this script adds `ownerField = 0` and
- *      `publicOutputs = []` to make PoolSol's `transact` (407ae1b2), which PoolSol then verifies
- *      through `Groth16Verifier.verify` (never an in-pool registry). Both pools hash only the
- *      seven core bound parameters into the proof, so the proof stays valid, and -- because the
- *      root now really is PoolSol's -- the call is expected to succeed (no revert).
- *   4. transactOwned: the same transaction under selector 4b5d810b. Its `ownerField` is zero, not
- *      the caller, so the expected revert is `ownerMismatch` -- checked before PoolSol ever
- *      reaches `Groth16Verifier.verifyOwned`. The circuit release has no owned circuit either way
- *      (armada_sol.py's own `apply()` registers no `registerOwnedKey` shape), so the verdict is
- *      FAIL regardless.
+ *   3. transactOwned: a real N+M+3-IC Groth16 proof from @armada/sdk's TransactOwned witness/
+ *      prove pipeline (`proveOwnedTransaction`, `@armada/sdk/internal`), spending a note this
+ *      script mints itself with a deliberately owner-derived npk (`npk = Poseidon(ownerField,
+ *      random)`, TransactOwned.circom §1a) through the same real `shield` call scenario 2 uses
+ *      -- PoolSol's own `transactOwned` (selector 4b5d810b) checks `ownerField == msg.sender`
+ *      directly, no wallet/signature involved, so the payer account both mints and spends the
+ *      note. Shape 1x1_owned is the only owned shape this fixturenet's Groth16Verifier registers
+ *      (armada_sol.py's `_OWNED_TESTING_ARTIFACT_CONFIGS`), matching AdjudicatorSol's own
+ *      single-nullifier/single-commitment depositFromNote/transfer/reclaim usage -- the call is
+ *      expected to succeed (no revert).
+ *   4. transact: a real plain (non-owned) Groth16 proof of a private transfer, built end-to-end
+ *      by @armada/sdk (`createArmadaSdk`, `wallet.sync()`/`planTransfer()`/`proveAll()`) against
+ *      PoolSol's own deployed address: the SDK's own sync independently rebuilds the local tree
+ *      from PoolSol's `Shield`/`Transact`/`TransactOwned` logs and verifies it against
+ *      `pool.merkleRoot()` on every sync (throwing `RootMismatchError` on divergence), so a sync
+ *      that resolves is already proof the proof's root is PoolSol's own. `ownerField`/
+ *      `publicOutputs` (the Charter 9-field BoundParams' P2a additions) come back zero/empty
+ *      from @armada/sdk's own plain-transact witness builder, so this proof only ever satisfies
+ *      `transact` (407ae1b2), never `transactOwned` -- the call is expected to succeed (no
+ *      revert).
  *
  * Each verdict line is `VERDICT <function> PASS|FAIL <detail>`. The script exits non-zero when any
  * verdict is FAIL.
@@ -75,68 +77,31 @@
 import { ethers } from "hardhat";
 import * as fs from "fs";
 import { buildPoseidon } from "circomlibjs";
+// @armada/sdk is vendored as a local-only `npm pack` tarball at image-build time (Dockerfile's
+// src-armada-poc stage, env/sources.lock.json's `armada-sdk` entry) -- not published anywhere.
+// Its /node, /prover, /internal subpaths resolve correctly only under a package.json-`exports`-
+// aware module resolution strategy; this project's tsconfig.json uses the classic ("Node")
+// strategy, which ignores `exports` and cannot find their types. The `armada-sol-scenario` job
+// (stack/compose-jobs/docker-compose-armada-sol-scenario.yml) sets
+// `TS_NODE_COMPILER_OPTIONS='{"moduleResolution":"bundler"}'` to fix resolution for this one run
+// without editing armada-poc's own vendored tsconfig.json.
 
 import {
-  initializeEngine,
-  clearDatabase,
-  getEngine,
-  shutdownEngine,
-} from "../../lib/sdk/init";
-import { createWallet, DEFAULT_ENCRYPTION_KEY } from "../../lib/sdk/wallet";
-import { initializeProver } from "../../lib/sdk/prover";
-import {
-  createShieldRequest,
+  createArmadaSdk,
+  deriveKeyset,
+  buildShieldRequest,
   generateShieldPrivateKey,
-} from "../../lib/sdk/shield";
-import {
-  createProvider,
-  createPollingProvider,
-  scanWalletBalances,
-} from "../../lib/sdk/network";
-import {
-  createPrivateTransfer,
-  getSpendableBalance,
-} from "../../lib/sdk/transfer";
-import { getChainById, getRpcUrl } from "../../lib/sdk/chain-config";
-
-import {
-  POI,
-  POINodeInterface,
-  RailgunWallet,
-  TXIDVersion,
-} from "@railgun-community/engine";
-import { ChainType, Chain } from "@railgun-community/shared-models";
-
-// Same stub as env/gates/pool-e2e/pool-e2e.ts -- POI is not part of this environment.
-class StubPOINodeInterface extends POINodeInterface {
-  isActive(): boolean {
-    return false;
-  }
-  async isRequired(): Promise<boolean> {
-    return false;
-  }
-  async getPOIsPerList() {
-    return {};
-  }
-  async getPOIMerkleProofs() {
-    return [];
-  }
-  async validatePOIMerkleroots(): Promise<boolean> {
-    return true;
-  }
-  async submitPOI(): Promise<void> {
-    /* no-op */
-  }
-  async submitLegacyTransactProofs(): Promise<void> {
-    /* no-op */
-  }
-}
-POI.init([], new StubPOINodeInterface());
+  MemoryStorageAdapter,
+} from "@armada/sdk";
+import { FilesystemArtifactSource } from "@armada/sdk/node";
+import { createSnarkjsProver } from "@armada/sdk/prover";
+import { proveOwnedTransaction } from "@armada/sdk/internal";
 
 const MANIFEST_PATH = process.env.MANIFEST_PATH || "/env/manifest.json";
 const SOURCE_PATH =
   process.env.POOLSOL_SOURCE || "/src/armada-nitro/env/armada-sol/PoolSol.sol";
-const SCAN_TIMEOUT_MS = 60_000;
+const CIRCUITS_BUILD_DIR =
+  process.env.CIRCUITS_BUILD_DIR || "/src/armada-circuits/build";
 const SHIELD_AMOUNT = ethers.parseUnits("10", 6);
 const TRANSFER_AMOUNT = ethers.parseUnits("3", 6);
 const FEE_NUM = 1n;
@@ -162,7 +127,6 @@ const PREIMAGE = "(bytes32,(uint8,address,uint256),uint120)";
 const CIPHERTEXT = "(bytes32[4],bytes32,bytes32,bytes,bytes)";
 const PROOF = "((uint256,uint256),(uint256[2],uint256[2]),(uint256,uint256))";
 const POOL_TXN = `(${PROOF},bytes32,bytes32[],bytes32[],(uint16,uint72,uint8,uint64,address,bytes32,${CIPHERTEXT}[],bytes32,${PREIMAGE}[]),${PREIMAGE})`;
-const RAILGUN_TXN = `(${PROOF},bytes32,bytes32[],bytes32[],(uint16,uint72,uint8,uint64,address,bytes32,${CIPHERTEXT}[]),${PREIMAGE})`;
 
 // IArmadaPool's ShieldRequest (src/armada/IArmadaPool.sol): the preimage PREIMAGE already names,
 // paired with a ShieldCiphertext (bytes32[3] encryptedBundle, bytes32 shieldKey) -- unvalidated
@@ -174,9 +138,10 @@ const SHIELD_REQUEST = `(${PREIMAGE},${SHIELD_CIPHERTEXT})`;
 type Verdict = { fn: string; pass: boolean; detail: string };
 
 // Printed immediately (not buffered to the end): the real-proof section below (scenarios 3/4)
-// drives @railgun-community/engine's full merkle-sync machinery, which some Charter PoolSol
-// deployments cannot get through (see the call site comment) -- buffering every verdict to one
-// final loop would silently lose 0/1/2's real on-chain results whenever 3/4 throws first.
+// drives @armada/sdk's own sync/proving pipeline against the live chain, which can throw before
+// every verdict is recorded (a RootMismatchError, a missing artifact, an RPC hiccup) -- buffering
+// every verdict to one final loop would silently lose 0/1/2's real on-chain results whenever 3/4
+// throws first.
 const verdicts: Verdict[] = [];
 function recordVerdict(v: Verdict): void {
   verdicts.push(v);
@@ -195,6 +160,7 @@ function poolInterface(source: string): ethers.Interface {
     `function transact(${POOL_TXN}[] batch)`,
     `function transactOwned(${POOL_TXN}[] batch)`,
     "function merkleRoot() view returns (bytes32)",
+    "function treeNumber() view returns (uint256)",
     // lib/armada-poc/contracts/privacy-pool/interfaces/{IShieldModule,ITransactModule}.sol --
     // the exact events Charter's PoolSol is vendored to emit in place of today's `Shielded`.
     `event Shield(uint256 treeNumber, uint256 startPosition, ${PREIMAGE}[] commitments, ${SHIELD_CIPHERTEXT}[] shieldCiphertext, uint256[] fees)`,
@@ -205,25 +171,6 @@ function poolInterface(source: string): ethers.Interface {
     "event FeeRatioSet(uint128 num, uint128 den)",
     ...errors,
   ]);
-}
-
-/** The custom error a call reverts with, or "none" when it does not revert. */
-async function revertName(
-  iface: ethers.Interface,
-  from: ethers.Signer,
-  to: string,
-  data: string,
-): Promise<string> {
-  try {
-    await from.call({ to, data });
-    return "none";
-  } catch (e: unknown) {
-    const err = e as { data?: string; info?: { error?: { data?: string } } };
-    const revertData = err.data ?? err.info?.error?.data;
-    if (!revertData) throw e;
-    const parsed = iface.parseError(revertData);
-    return parsed ? parsed.name : `unknown(${revertData})`;
-  }
 }
 
 /** circomlibjs ships no type declarations; this names the two members `treeRoot` calls. */
@@ -255,32 +202,47 @@ function treeRoot(poseidon: PoseidonHasher, leaves: bigint[]): bigint {
   return level[0];
 }
 
-async function waitForBalance(
-  walletId: string,
-  chain: Chain,
-  wallet: RailgunWallet,
-  tokenAddress: string,
-  minAmount: bigint,
-): Promise<void> {
-  const start = Date.now();
-  while (Date.now() - start < SCAN_TIMEOUT_MS) {
-    await scanWalletBalances(walletId, chain);
-    if ((await getSpendableBalance(wallet, chain, tokenAddress)) >= minAmount)
-      return;
-    await new Promise((r) => setTimeout(r, 3000));
+/**
+ * The sibling path (bottom-up) for `leaves[index]` in the SAME depth-16 incremental Merkle tree
+ * `treeRoot` computes above -- one sibling hash per level, Railgun's zero value padding any
+ * missing sibling. Feeds @armada/sdk's `BuildOwnedWitnessParams.inputs[].merkleProofElements`
+ * (TransactOwned.circom's own path-element witness input) for the owned-note spend below.
+ */
+function merklePath(
+  poseidon: PoseidonHasher,
+  leaves: bigint[],
+  index: number,
+): bigint[] {
+  const hash2 = (a: bigint, b: bigint): bigint =>
+    BigInt(poseidon.F.toString(poseidon([a, b])));
+  const zeros = [ZERO_VALUE];
+  for (let level = 0; level < TREE_DEPTH; level++)
+    zeros.push(hash2(zeros[level], zeros[level]));
+  let level = leaves;
+  let pos = index;
+  const path: bigint[] = [];
+  for (let depth = 0; depth < TREE_DEPTH; depth++) {
+    const isRight = pos % 2 === 1;
+    const siblingIndex = isRight ? pos - 1 : pos + 1;
+    path.push(siblingIndex < level.length ? level[siblingIndex] : zeros[depth]);
+    const next: bigint[] = [];
+    for (let i = 0; i < level.length; i += 2)
+      next.push(
+        hash2(level[i], i + 1 < level.length ? level[i + 1] : zeros[depth]),
+      );
+    level = next.length > 0 ? next : [zeros[depth + 1]];
+    pos = Math.floor(pos / 2);
   }
-  throw new Error(
-    `spendable balance didn't reach ${minAmount} within ${SCAN_TIMEOUT_MS / 1000}s`,
-  );
+  return path;
 }
 
 /** PoolSol's `shield` ABI (built from the raw source by `poolInterface()`) has unnamed tuple
  * components, so ethers refuses a named object for a struct argument ("cannot use object value
- * with unnamed components"); armada-poc's `createShieldRequest()` returns exactly that named-
- * object shape (`ShieldRequestStruct`: `{preimage: {npk, token: {...}, value}, ciphertext:
- * {...}}`), built for the real Railgun SDK's own typed contract wrapper, not for a raw-ABI call
- * like this one. Converts it to the same positional-array shape scenario 2 above builds by hand
- * (PREIMAGE/SHIELD_CIPHERTEXT). */
+ * with unnamed components"); @armada/sdk's `buildShieldRequest()` returns exactly that named-
+ * object shape (`ShieldRequest`: `{preimage: {npk, token: {...}, value}, ciphertext:
+ * {...}}`), built for a typed contract wrapper, not for a raw-ABI call like this one. Converts
+ * it to the same positional-array shape scenario 2 above builds by hand (PREIMAGE/
+ * SHIELD_CIPHERTEXT). */
 function toPositionalShieldRequest(shieldRequest: {
   preimage: {
     npk: string;
@@ -334,6 +296,7 @@ async function main() {
   const payer = byAddress(manifest.testAccounts[0].address);
   const pool = new ethers.Contract(poolSol, iface, ethers.provider);
   const usdc = await ethers.getContractAt("MockUSDCV2", usdcAddress);
+  const poseidon = await buildPoseidon();
 
   // 0. Groth16Verifier.isSealed(): the real split-verifier gate shield/transact/transactOwned
   // all reach through a plain staticcall, never a storage read on PoolSol itself (module
@@ -391,7 +354,6 @@ async function main() {
   // order exactly (confirmed against its own `if (0 < fee) { ... insertLeaf(feeCommitment) ...
   // }` block, inside the same per-request loop iteration as the main leaf).
   {
-    const poseidon = await buildPoseidon();
     const npks = Array.from({ length: SHIELD_NOTE_COUNT }, () =>
       BigInt(ethers.hexlify(ethers.randomBytes(31))),
     );
@@ -527,131 +489,220 @@ async function main() {
     });
   }
 
-  // 3 and 4. a real proof from Armada's SDK, shielded into and scanned directly from PoolSol
-  // itself (see the module comment). Charter's split-verifier PoolSol (env/armada-sol/PoolSol.sol)
-  // declares no shieldFee()/unshieldFee() view functions -- Railgun's fee registry moved out of
-  // the pool entirely in the split (module comment, "zero router/fallback tag dispatch, zero
-  // PayoutHelper"); armada-poc's loadNetworkIntoEngine wrapper (lib/sdk/network.ts) always reads
-  // both via RailgunVersionedSmartContracts.fees() after loading the network, purely to log them
-  // -- this scenario never reads loadNetworkIntoEngine's own return value -- so against PoolSol
-  // that unconditional read reverts (no data, selector 0x01c37790) before the engine ever gets to
-  // scan a single block. engine.loadNetwork itself (the real network registration + merkle sync
-  // this scenario actually needs) is called directly here instead of through that wrapper.
-  clearDatabase();
-  await initializeEngine("armadasol");
-  const chain: Chain = getChainById(31337) ?? {
-    type: ChainType.EVM,
-    id: 31337,
-  };
+  // 3. transactOwned: a real N+M+3 owned Groth16 proof (@armada/sdk's TransactOwned witness/
+  // prove pipeline) spending a note this script mints itself with a deliberately owner-derived
+  // npk (`npk = Poseidon(ownerField, random)`, TransactOwned.circom §1a) through the same real
+  // `shield` call scenario 2 uses -- PoolSol's own `transactOwned` checks `ownerField ==
+  // msg.sender` directly (ITransactModule.sol), no wallet/signature involved, so the payer
+  // account both mints and spends the note. Shape 1x1_owned is the ONLY owned shape this
+  // fixturenet's Groth16Verifier registers (armada_sol.py's `_OWNED_TESTING_ARTIFACT_CONFIGS`).
   {
-    const deploymentBlock = manifest.armadaSol.deployBlock ?? 0;
-    const fallbackProvider = createProvider(getRpcUrl(chain), chain.id);
-    const pollingProvider = await createPollingProvider(
-      fallbackProvider,
-      chain.id,
+    const ownerField = ethers.zeroPadValue(payer.address, 32);
+    const ownerFieldBig = BigInt(ownerField);
+    const random = ethers.hexlify(ethers.randomBytes(16)).slice(2);
+    const npk = BigInt(
+      poseidon.F.toString(poseidon([ownerFieldBig, BigInt(`0x${random}`)])),
     );
-    await getEngine().loadNetwork(
-      chain,
-      poolSol,
-      ethers.ZeroAddress,
-      ethers.ZeroAddress,
-      ethers.ZeroAddress,
-      ethers.ZeroAddress,
-      fallbackProvider,
-      pollingProvider,
-      {
-        [TXIDVersion.V2_PoseidonMerkle]: deploymentBlock,
-        [TXIDVersion.V3_PoseidonMerkle]: deploymentBlock,
-      },
-      undefined,
-      false,
+    const requestedValue = ethers.parseUnits("5", 6);
+
+    const scanShieldLeaves = async (): Promise<bigint[]> => {
+      const logs = await pool.queryFilter(
+        pool.filters.Shield(),
+        manifest.armadaSol.deployBlock ?? 0,
+        "latest",
+      );
+      return logs.flatMap((log) => {
+        const parsed = iface.parseLog(log);
+        return (parsed!.args.commitments as ethers.Result[]).map(
+          (c: ethers.Result) =>
+            BigInt(
+              poseidon.F.toString(
+                poseidon([BigInt(c[0]), BigInt(c[1][1]), c[2]]),
+              ),
+            ),
+        );
+      });
+    };
+
+    const position = (await scanShieldLeaves()).length;
+
+    await (await usdc.connect(payer).approve(poolSol, requestedValue)).wait();
+    await (
+      await pool.connect(payer).getFunction("shield")(
+        [
+          [
+            [
+              ethers.toBeHex(npk, 32),
+              [TOKEN_TYPE_ERC20, usdcAddress, 0n],
+              requestedValue,
+            ],
+            [
+              [ethers.ZeroHash, ethers.ZeroHash, ethers.ZeroHash],
+              ethers.ZeroHash,
+            ],
+          ],
+        ],
+        ethers.ZeroAddress,
+      )
+    ).wait();
+
+    const leaves = await scanShieldLeaves();
+    const onChainRootAfterShield = BigInt(await pool.merkleRoot());
+    const computedRootAfterShield = treeRoot(poseidon, leaves);
+    if (onChainRootAfterShield !== computedRootAfterShield)
+      throw new Error(
+        `independent root after owned-note shield ${ethers.toBeHex(computedRootAfterShield, 32)} ` +
+          `!= on-chain ${ethers.toBeHex(onChainRootAfterShield, 32)}`,
+      );
+
+    const fee = (requestedValue * FEE_NUM) / FEE_DEN;
+    const noteValue = requestedValue - fee;
+    const encryptionIdentity = await deriveKeyset(ethers.randomBytes(32));
+    const ownedManifest = JSON.parse(
+      fs.readFileSync(`${CIRCUITS_BUILD_DIR}/manifest.json`, "utf-8"),
     );
-  }
-  await initializeProver();
-  const walletA = await createWallet(DEFAULT_ENCRYPTION_KEY);
-  const walletB = await createWallet(DEFAULT_ENCRYPTION_KEY);
-  const railgunA = getEngine().wallets[walletA.id] as unknown as RailgunWallet;
-  const { shieldRequest } = await createShieldRequest(
-    {
-      railgunAddress: walletA.railgunAddress,
-      amount: SHIELD_AMOUNT,
+
+    const witnessParams = {
+      inputs: [
+        {
+          random,
+          value: noteValue,
+          position,
+          merkleProofElements: merklePath(poseidon, leaves, position),
+        },
+      ],
+      outputs: [
+        {
+          receiverAddress: encryptionIdentity.shieldedAddress,
+          value: noteValue,
+        },
+      ],
       tokenAddress: usdcAddress,
-    },
-    generateShieldPrivateKey(),
-  );
-  await (await usdc.connect(payer).approve(poolSol, SHIELD_AMOUNT)).wait();
-  await (
-    await pool.connect(payer).getFunction("shield")(
-      [toPositionalShieldRequest(shieldRequest)],
-      ethers.ZeroAddress,
-    )
-  ).wait();
-  await waitForBalance(
-    walletA.id,
-    chain,
-    railgunA,
-    usdcAddress,
-    TRANSFER_AMOUNT,
-  );
-  const transfer = await createPrivateTransfer({
-    wallet: railgunA,
-    chain,
-    tokenAddress: usdcAddress,
-    recipientAddress: walletB.railgunAddress,
-    amount: TRANSFER_AMOUNT,
-    encryptionKey: DEFAULT_ENCRYPTION_KEY,
-  });
-  const railgunIface = new ethers.Interface([
-    `function transact(${RAILGUN_TXN}[] batch)`,
-  ]);
-  const engineData: string = transfer.contractTransaction.data;
-  if (
-    engineData.slice(0, 10) !== railgunIface.getFunction("transact")!.selector
-  )
-    throw new Error(
-      `the SDK's calldata selector is ${engineData.slice(0, 10)}, not Railgun's transact`,
-    );
-  const [railgunBatch] = railgunIface.decodeFunctionData(
-    "transact",
-    engineData,
-  );
-  const batch = railgunBatch.map((t: ethers.Result) => {
-    const [proof, merkleRoot, nullifiers, commitments, bp, unshieldPreimage] =
-      t.toArray(true);
-    return [
-      proof,
-      merkleRoot,
-      nullifiers,
-      commitments,
-      [...bp, ethers.ZeroHash, []],
-      unshieldPreimage,
-    ];
-  });
-  const shape = `${batch[0][2].length}x${batch[0][3].length}`;
-  const root = batch[0][1];
+      sender: {
+        masterPublicKey: encryptionIdentity.masterPublicKey,
+        viewingPublicKey: encryptionIdentity.viewingPublicKey,
+        viewingPrivateKey: encryptionIdentity.viewingPrivateKey,
+        nullifyingKey: encryptionIdentity.nullifyingKey,
+        spendingPublicKey: encryptionIdentity.spendingPublicKey,
+        senderAddress: encryptionIdentity.shieldedAddress,
+      },
+      summary: {
+        tokenAddress: usdcAddress,
+        inputTotal: noteValue,
+        outputs: [],
+        changeValue: 0n,
+      },
+      merkleRoot: onChainRootAfterShield,
+      treeNumber: Number(await pool.treeNumber()),
+      chainType: 0,
+      chainId: 31337,
+      ownerField,
+    };
 
-  for (const [fn, expected] of [
-    ["transact", "none"],
-    ["transactOwned", "ownerMismatch"],
-  ]) {
-    const got = await revertName(
-      iface,
-      payer,
-      poolSol,
-      iface.encodeFunctionData(fn, [batch]),
-    );
-    recordVerdict({
-      fn,
-      pass: got === "none",
-      detail: `real ${shape} proof, root ${root}; reverted ${got} (expected ${expected}; transact now resolves against PoolSol's own root, transactOwned still has no owned circuit)`,
+    const ownedArtifacts = new FilesystemArtifactSource(CIRCUITS_BUILD_DIR, {
+      manifest: ownedManifest,
     });
+    const ownedProver = createSnarkjsProver();
+    let detail: string;
+    let pass: boolean;
+    try {
+      const handle = await proveOwnedTransaction({
+        witness: witnessParams,
+        artifacts: ownedArtifacts,
+        prover: ownedProver,
+        poolAddress: poolSol,
+      });
+      const calldata = handle.toTransactCalldata();
+      const receipt = await (
+        await payer.sendTransaction({
+          to: calldata.to,
+          data: calldata.data,
+          value: calldata.value,
+        })
+      ).wait();
+      pass = receipt!.status === 1;
+      detail =
+        `tx ${receipt!.hash}; real 1x1_owned Groth16 proof, ownerField ${ownerField}, ` +
+        `note value ${noteValue} (requested ${requestedValue}, fee ${fee})`;
+    } finally {
+      await ownedProver.close();
+    }
+    recordVerdict({ fn: "transactOwned", pass, detail });
   }
 
-  await shutdownEngine();
+  // 4. transact: a real plain (non-owned) Groth16 proof of a private transfer, built end-to-end
+  // by @armada/sdk against PoolSol's own deployed address (see the module comment).
+  {
+    const config = {
+      pool: {
+        chainId: 31337,
+        poolAddress: poolSol,
+        deployBlock: manifest.armadaSol.deployBlock ?? 0,
+        usdcAddress,
+      },
+      rpc: { urls: [process.env.HUB_RPC || "http://127.0.0.1:8545"] },
+      storage: new MemoryStorageAdapter(),
+      prover: createSnarkjsProver(),
+      artifacts: new FilesystemArtifactSource(CIRCUITS_BUILD_DIR, {
+        dangerouslySkipIntegrity: true,
+      }),
+    };
+    const sdk = await createArmadaSdk(config);
+    let detail: string;
+    let pass: boolean;
+    try {
+      const walletA = await sdk.wallet.fromRootSecret(ethers.randomBytes(32), {
+        creationBlock: manifest.armadaSol.deployBlock ?? 0,
+      });
+      const walletB = await sdk.wallet.fromRootSecret(ethers.randomBytes(32), {
+        creationBlock: manifest.armadaSol.deployBlock ?? 0,
+      });
+
+      const { shieldRequest } = await buildShieldRequest(
+        {
+          shieldedAddress: walletA.shieldedAddress,
+          amount: SHIELD_AMOUNT,
+          tokenAddress: usdcAddress,
+        },
+        generateShieldPrivateKey(),
+      );
+      await (await usdc.connect(payer).approve(poolSol, SHIELD_AMOUNT)).wait();
+      await (
+        await pool.connect(payer).getFunction("shield")(
+          [toPositionalShieldRequest(shieldRequest)],
+          ethers.ZeroAddress,
+        )
+      ).wait();
+
+      await walletA.sync();
+      const plans = await walletA.planTransfer({
+        outputs: [{ to0zk: walletB.shieldedAddress, amount: TRANSFER_AMOUNT }],
+      });
+      const handles = await walletA.proveAll(plans);
+      const txData = handles[0]!.toTransactionData();
+      const calldata = handles[0]!.toTransactCalldata();
+
+      const receipt = await (
+        await payer.sendTransaction({
+          to: calldata.to,
+          data: calldata.data,
+          value: calldata.value,
+        })
+      ).wait();
+      pass = receipt!.status === 1;
+      const shape = `${txData.nullifiers.length}x${txData.commitments.length}`;
+      detail = `tx ${receipt!.hash}; real ${shape} proof, root ${await pool.merkleRoot()}`;
+    } finally {
+      await sdk.close();
+    }
+    recordVerdict({ fn: "transact", pass, detail });
+  }
+
   return verdicts.every((v) => v.pass) ? 0 : 1;
 }
 
-// The engine keeps handles open after shutdown, so the script exits explicitly (as pool-e2e.ts does).
+// hardhat run's own process can otherwise hang on an open RPC/WS handle; exit explicitly (as
+// pool-e2e.ts does).
 main()
   .then((code) => process.exit(code))
   .catch((e) => {

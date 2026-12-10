@@ -29,6 +29,7 @@ from typing import Any, cast
 
 import hashlib
 import json
+import shutil
 import tarfile
 import tempfile
 import urllib.request
@@ -123,3 +124,65 @@ def verify() -> None:
         )
     pins = _pins()
     _verify_extracted(_SUMS_FILE, _tarball_name(pins))
+
+
+# Staging path for the owned-shape release, populated by the Dockerfile's `circuits-owned`
+# BuildKit additional build context (build.sh) -- a local-only dev release (armada-circuits @
+# w1-circuits-owned-shapes, scripts/release.sh) with no public hosting yet, so unlike fetch()
+# above this never goes over the network: the files are already on disk by the time fetch_owned()
+# runs. Shape dirs (`<n>x<m>_owned/`) sit directly under this path, matching the layout
+# CIRCUITS_BUILD_DIR must end up with.
+_OWNED_STAGING_DIR = Path("/tmp/circuits-owned")
+
+# fetch_owned()'s copy of the release's own manifest.json (one sha256 digest per shape per file,
+# armada-sdk's ArtifactManifest format -- scripts/release.sh's own doc comment), left next to the
+# merged shapes so verify_owned() can re-check later without the staging dir.
+_OWNED_MANIFEST_FILE = CIRCUITS_BUILD_DIR / "manifest.json"
+
+
+def _verify_owned_shape_files(base_dir: Path, manifest: dict[str, Any]) -> None:
+    for shape, hashes in manifest.items():
+        shape_dir = base_dir / shape
+        for kind, filename in (
+            ("wasm", f"main_{shape}.wasm"),
+            ("zkey", "final.zkey"),
+            ("vkey", "vkey.json"),
+        ):
+            file_path = shape_dir / filename
+            if not file_path.is_file():
+                raise CastError(f"{shape}/{filename} missing under {base_dir}")
+            actual = _sha256_file(file_path)
+            expected = hashes[kind]
+            if actual != expected:
+                raise CastError(f"{shape}/{filename} sha256 = {actual}, expected {expected}")
+
+
+def fetch_owned() -> None:
+    """Verify and merge the owned-shape release staged by the Dockerfile's `circuits-owned`
+    build context into CIRCUITS_BUILD_DIR, next to the plain shapes fetch() already extracted
+    there. Image-build-time only; never downloads -- there is no public release yet (see the
+    Dockerfile's `circuits` stage comment)."""
+    manifest_path = _OWNED_STAGING_DIR / "manifest.json"
+    if not manifest_path.is_file():
+        raise CastError(
+            f"{manifest_path} missing; is the `circuits-owned` build context wired up "
+            "(stack/container-build/cerc-armada-nitro-env/build.sh)?"
+        )
+    manifest: dict[str, Any] = json.loads(manifest_path.read_text())
+    _verify_owned_shape_files(_OWNED_STAGING_DIR, manifest)
+    CIRCUITS_BUILD_DIR.mkdir(parents=True, exist_ok=True)
+    for shape in manifest:
+        shutil.copytree(_OWNED_STAGING_DIR / shape, CIRCUITS_BUILD_DIR / shape, dirs_exist_ok=True)
+    shutil.copy(manifest_path, _OWNED_MANIFEST_FILE)
+
+
+def verify_owned() -> None:
+    """Re-check every owned-shape file already baked into the image against its own
+    manifest.json copy -- the owned-shape counterpart of verify() above. Never downloads."""
+    if not _OWNED_MANIFEST_FILE.is_file():
+        raise CastError(
+            f"{_OWNED_MANIFEST_FILE} missing; owned-shape circuits are expected to be baked "
+            "into the image (stack/container-build/cerc-armada-nitro-env/Dockerfile)"
+        )
+    manifest: dict[str, Any] = json.loads(_OWNED_MANIFEST_FILE.read_text())
+    _verify_owned_shape_files(CIRCUITS_BUILD_DIR, manifest)

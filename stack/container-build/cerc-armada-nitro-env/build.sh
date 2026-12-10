@@ -79,6 +79,29 @@ build_args+=(--build-arg "ARMADA_CIRCUITS_REPO=${circuits_repo}"
               --build-arg "ARMADA_CIRCUITS_TARBALL_SHA256=${circuits_tarball}"
               --build-arg "ARMADA_CIRCUITS_SUMS_SHA256=${circuits_sums}")
 
+# Local-only dev artifacts with no public host yet (env/sources.lock.json's
+# `armada-circuits-owned`/`armada-sdk` entries): brought in as named BuildKit additional build
+# contexts, overridable by env var for a host whose sibling checkouts live somewhere else.
+# `circuits-owned` must be the release's EXTRACTED directory (manifest.json + one dir per
+# shape); `armada-sdk-release` must be a directory holding exactly one file,
+# armada-sdk-0d37777.tgz (`npm pack` output, env/sources.lock.json's `armada-sdk` commit).
+circuits_owned_version=$(jq -r '."armada-circuits-owned".version' "$LOCK")
+# laconic-so's build-containers does not pass this process's environment through to build.sh (an
+# `ARMADA_CIRCUITS_OWNED_DIR=... laconic-so ...` override is silently dropped, confirmed empirically
+# -- $HOME itself arrives empty), so the default below is a fixed absolute path, not `${HOME}/...`.
+circuits_owned_dir="${ARMADA_CIRCUITS_OWNED_DIR:-/home/rix/code/git_puller/repos/armada-circuits/.worktrees/w1-circuits-owned-shapes/release/${circuits_owned_version}}"
+[ -f "${circuits_owned_dir}/manifest.json" ] || {
+  echo "cerc-armada-nitro-env/build.sh: ARMADA_CIRCUITS_OWNED_DIR (${circuits_owned_dir}) has no manifest.json" >&2
+  exit 1
+}
+armada_sdk_release_dir="${ARMADA_SDK_RELEASE_DIR:-/home/rix/code/git_puller/repos/armada-sdk/.worktrees/w3-sdk-32-shapes-and-shielded-fees/release}"
+[ -f "${armada_sdk_release_dir}/armada-sdk-0d37777.tgz" ] || {
+  echo "cerc-armada-nitro-env/build.sh: ARMADA_SDK_RELEASE_DIR (${armada_sdk_release_dir}) has no armada-sdk-0d37777.tgz" >&2
+  exit 1
+}
+local_contexts=(--build-context "circuits-owned=${circuits_owned_dir}"
+                 --build-context "armada-sdk-release=${armada_sdk_release_dir}")
+
 # CERC_FORCE_REBUILD / CERC_CONTAINER_EXTRA_BUILD_ARGS (from build-base.sh).
 extra=()
 if [ -n "${build_command_args:-}" ]; then read -ra extra <<< "${build_command_args}"; fi
@@ -89,7 +112,7 @@ if [ -n "${build_command_args:-}" ]; then read -ra extra <<< "${build_command_ar
 # the final image is tagged with the commit sha.
 
 # The toolchain (every other stage FROMs it, so it must finish first):
-docker build --target toolchain -t cerc/armada-nitro-env-toolchain:local "${extra[@]}" "${build_args[@]}" -f "$DOCKERFILE" < "$CTX_TAR" -
+docker build --target toolchain -t cerc/armada-nitro-env-toolchain:local "${extra[@]}" "${build_args[@]}" "${local_contexts[@]}" -f "$DOCKERFILE" < "$CTX_TAR" -
 
 # Each source stage, the circuits stage and the frost-signer stage FROM
 # toolchain only -- not from each other -- so nothing serializes them. A prior
@@ -102,7 +125,7 @@ docker build --target toolchain -t cerc/armada-nitro-env-toolchain:local "${extr
 # a failure is still diagnosable and the operator still sees progress.
 build_stage() {  # build_stage <target> <tag> <label>
   local target="$1" tag="$2" label="$3"
-  docker build --target "$target" -t "$tag" "${extra[@]}" "${build_args[@]}" -f "$DOCKERFILE" < "$CTX_TAR" - 2>&1 \
+  docker build --target "$target" -t "$tag" "${extra[@]}" "${build_args[@]}" "${local_contexts[@]}" -f "$DOCKERFILE" < "$CTX_TAR" - 2>&1 \
     | sed -u "s/^/[${label}] /"
   return "${PIPESTATUS[0]}"
 }
@@ -124,4 +147,4 @@ for i in "${!stage_pids[@]}"; do
 done
 [ "$fail" -eq 0 ] || exit 1
 # The final image, tagged with the commit sha.
-docker build -t "cerc/armada-nitro-env:${IMAGE_TAG}" "${extra[@]}" "${build_args[@]}" -f "$DOCKERFILE" < "$CTX_TAR" -
+docker build -t "cerc/armada-nitro-env:${IMAGE_TAG}" "${extra[@]}" "${build_args[@]}" "${local_contexts[@]}" -f "$DOCKERFILE" < "$CTX_TAR" -

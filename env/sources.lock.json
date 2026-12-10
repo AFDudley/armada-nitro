@@ -54,5 +54,17 @@
     "tag": "v0.1.0-dev",
     "tarballSha256": "e7c4e5eac92973a9d43733efa240f52793b8609eb338db0bbd3a7e1550be369a",
     "sumsFileSha256": "e5e21a52db55e776a6ad7d9c2fbd368a9ed93cfe376954e242ad299341fe3f2e"
+  },
+  "armada-circuits-owned": {
+    "repo": "armada-circuits",
+    "commit": "5f5ef3de3c4bf228916d36734130a08669171239",
+    "version": "dev-20261209",
+    "tarballSha256": "8e7f49b333d31e8fd2c30a6dd2bbd1a81ad395d7d92332fa77347cdd96b7a9c2",
+    "_comment": "the real 32-shape owned N+M+3 IC TransactOwned build (w1-circuits-owned-shapes); no public release exists yet, so the Dockerfile's `circuits` stage brings it in via a local BuildKit additional build context (`circuits-owned`, build.sh) instead of an HTTPS fetch -- see _circuits.py's fetch_owned()/verify_owned()."
+  },
+  "armada-sdk": {
+    "repo": "ship-armada/armada-sdk",
+    "commit": "0d37777f935d093d0460cdd38efe4f43e09fe8f8",
+    "_comment": "the Wave 3 cutover's 32-shape owned release + 9-field Charter BoundParams + Ruling 15 shielded-fee-note work (w3-sdk-32-shapes-and-shielded-fees); not pushed to any remote yet, so it is NOT in `sources[]` (clone-source.sh would fail to fetch it) -- it arrives as a packed `npm pack` tarball through a local BuildKit additional build context (`armada-sdk-release`, build.sh), installed over armada-poc's own git-pinned @armada/sdk dependency in the `src-armada-poc` stage."
   }
 }

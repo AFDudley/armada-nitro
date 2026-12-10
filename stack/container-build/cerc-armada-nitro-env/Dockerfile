@@ -16,7 +16,11 @@
 #                          populated, the contracts build and the circuits, verifies pins.
 #
 # Build context: the repository root; .dockerignore excludes out/, cache/,
-# broadcast/, deployments/ and any node_modules/.
+# broadcast/, deployments/ and any node_modules/. Two additional named BuildKit contexts
+# (build.sh's `--build-context`) bring in local-only dev artifacts that have no public host yet:
+# `circuits-owned` (armada-circuits' owned-shape release dir, used by the `circuits` stage) and
+# `armada-sdk-release` (a directory holding the packed @armada/sdk tarball, used by
+# `src-armada-poc`) -- see env/sources.lock.json's `armada-circuits-owned`/`armada-sdk` entries.
 
 # ============================ toolchain ====================================
 FROM debian:bookworm AS toolchain
@@ -114,6 +118,18 @@ ARG SRC_ARMADA_POC_REPO
 ARG SRC_ARMADA_POC_COMMIT
 RUN /clone-source.sh "$SRC_ARMADA_POC_REPO" "$SRC_ARMADA_POC_COMMIT" armada-poc
 RUN cd /src/armada-poc && npm ci
+# @armada/sdk: armada-poc's own package.json pins an older commit
+# (github:ship-armada/armada-sdk#555621f4...) than the Wave 3 cutover's owned-shape/shielded-
+# fee-note work (armada-sdk @ w3-sdk-32-shapes-and-shielded-fees, 0d37777, env/sources.lock.json's
+# `armada-sdk` entry), which isn't pushed to any remote yet. It arrives the same way the owned
+# circuits below do: a local BuildKit additional build context (`armada-sdk-release`, build.sh),
+# packed with `npm pack` (exactly what a real publish would ship, per armada-sdk's own
+# package.json `files` allowlist) and installed over the git-pinned copy `npm ci` just fetched.
+# `--no-save` touches only node_modules/@armada/sdk, never armada-poc's own
+# package.json/package-lock.json -- env/gates/armada-sol/scenarios.ts (the only consumer here)
+# imports `@armada/sdk` directly, never armada-poc's own package.json version.
+COPY --from=armada-sdk-release armada-sdk-0d37777.tgz /tmp/armada-sdk-0d37777.tgz
+RUN cd /src/armada-poc && npm install --no-save /tmp/armada-sdk-0d37777.tgz && rm -f /tmp/armada-sdk-0d37777.tgz
 RUN cd /src/armada-poc && forge build
 RUN cd /src/armada-poc && npx hardhat compile
 
@@ -174,6 +190,20 @@ RUN jq -n \
       > /src/armada-nitro/env/sources.lock.json
 RUN set -e && cd /src/armada-nitro/env \
   && python3 -c "from reconciler.modules import _circuits; _circuits.fetch()"
+
+# Owned-shape circuits (armada-circuits @ w1-circuits-owned-shapes dev release,
+# env/sources.lock.json's `armada-circuits-owned` entry): AdjudicatorSol's real
+# depositFromNote/transfer/reclaim need the owned N+M+3 IC TransactOwned circuit
+# (<n>x<m>_owned/{main_<n>x<m>_owned.wasm,final.zkey,vkey.json}), which has no public release
+# yet, so unlike the plain shapes above it arrives as a local BuildKit additional build context
+# (`circuits-owned`, build.sh) instead of an HTTPS fetch; fetch_owned() verifies every file
+# against the release's own manifest.json (one sha256 per file, armada-sdk's ArtifactManifest
+# format) instead of a fetched SHA256SUMS, then merges the 32 owned shape directories into the
+# SAME CIRCUITS_BUILD_DIR fetch() populated above, so armada_sol.py's `_vk_value(owned=True)`
+# finds `<n>x<m>_owned/vkey.json` right alongside the plain `<n>x<m>/` shapes.
+COPY --from=circuits-owned . /tmp/circuits-owned/
+RUN set -e && cd /src/armada-nitro/env \
+  && python3 -c "from reconciler.modules import _circuits; _circuits.fetch_owned()"
 
 # ============================ contracts ====================================
 # This repository's contracts, compiled from only the Foundry inputs (remappings
