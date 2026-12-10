@@ -83,19 +83,20 @@ import { buildPoseidon } from "circomlibjs";
 // aware module resolution strategy; this project's tsconfig.json uses the classic ("Node")
 // strategy, which ignores `exports` and cannot find their types. The `armada-sol-scenario` job
 // (stack/compose-jobs/docker-compose-armada-sol-scenario.yml) sets
-// `TS_NODE_COMPILER_OPTIONS='{"moduleResolution":"bundler"}'` to fix resolution for this one run
-// without editing armada-poc's own vendored tsconfig.json.
+// `TS_NODE_COMPILER_OPTIONS='{"module":"node16","moduleResolution":"node16"}'` to fix resolution
+// for this one run without editing armada-poc's own vendored tsconfig.json.
 
 import {
   createArmadaSdk,
   deriveKeyset,
   buildShieldRequest,
   generateShieldPrivateKey,
+  buildTransactOwnedCalldata,
   MemoryStorageAdapter,
 } from "@armada/sdk";
 import { FilesystemArtifactSource } from "@armada/sdk/node";
 import { createSnarkjsProver } from "@armada/sdk/prover";
-import { proveOwnedTransaction } from "@armada/sdk/internal";
+import { buildOwnedWitness } from "@armada/sdk/internal";
 
 const MANIFEST_PATH = process.env.MANIFEST_PATH || "/env/manifest.json";
 const SOURCE_PATH =
@@ -606,13 +607,56 @@ async function main() {
     let detail: string;
     let pass: boolean;
     try {
-      const handle = await proveOwnedTransaction({
-        witness: witnessParams,
-        artifacts: ownedArtifacts,
-        prover: ownedProver,
-        poolAddress: poolSol,
-      });
-      const calldata = handle.toTransactCalldata();
+      const built = await buildOwnedWitness(witnessParams);
+      const artifactSet = await ownedArtifacts.resolve(built.shape);
+      const proof = await ownedProver.prove(built.formattedInputs, artifactSet);
+      const {
+        merkleRoot,
+        boundParamsHash,
+        nullifiers,
+        commitmentsOut,
+        ownerField: ownerFieldOut,
+      } = built.publicInputs;
+      const publicSignals = [
+        merkleRoot,
+        boundParamsHash,
+        ...nullifiers,
+        ...commitmentsOut,
+        ownerFieldOut,
+      ];
+      const verified = await ownedProver.verify(
+        proof,
+        publicSignals,
+        artifactSet.vkey,
+      );
+      if (!verified)
+        throw new Error(
+          "owned proof failed self-verification against the real vkey",
+        );
+
+      // transactOwned's recordOwnedOutputs (PoolSol.sol) requires EVERY output commitment to
+      // carry its plaintext CommitmentPreimage in boundParams.publicOutputs -- an owned spend's
+      // outputs are never ciphertext-only like a plain transact's. @armada/sdk's own output
+      // builder still goes through the normal encrypted-note path (it places no ownership
+      // requirement on outputs, by design), so this reads the output npk/value it already
+      // computed back out of the witness and republishes them as that required preimage.
+      const publicOutputs = [
+        {
+          npk: built.formattedInputs.npkOut[0]!,
+          tokenType: TOKEN_TYPE_ERC20,
+          tokenAddress: usdcAddress,
+          tokenSubID: 0n,
+          value: built.formattedInputs.valueOut[0]!,
+        },
+      ];
+      const txData = {
+        proof,
+        merkleRoot: built.publicInputs.merkleRoot,
+        nullifiers: built.publicInputs.nullifiers,
+        commitments: built.publicInputs.commitmentsOut,
+        boundParams: { ...built.boundParams, publicOutputs },
+      };
+      const calldata = buildTransactOwnedCalldata([txData], poolSol);
       const receipt = await (
         await payer.sendTransaction({
           to: calldata.to,
