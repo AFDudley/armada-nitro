@@ -176,8 +176,16 @@ export function toPositionalShieldRequest(shieldRequest: {
  * and a reconstruction that only scans `Shield` silently undercounts from that point on.
  * `Shield`'s own `commitments` are plaintext preimages (independently Poseidon-hashed here, same
  * formula PoolSol's own `hashPreimage` uses); `Transact`/`TransactOwned` emit the already-computed
- * commitment hash directly (`hash`), so those are used verbatim. Each event's `startPosition`
- * places its commitments at the exact leaf index rather than relying on block/log-index ordering.
+ * commitment hash directly (`hash`), so those are used verbatim -- EXCEPT a `Transact` event's
+ * trailing entry when `unshield != none`: `insertCommitments`'s loop bound is
+ * `commitmentCiphertext.length`, not `commitments.length`, so the unshield preimage's own hash
+ * (the `validateCiphertextCount`-mandated "+1" entry, checked in `validateUnshield` but never
+ * `insertLeaf`-ed) is never a real leaf, even though the event still reports it in `hash` for
+ * log completeness -- the event's own `ciphertext` array length is the real leaf count to slice
+ * to. `TransactOwned` has no such asymmetry (`insertOwnedCommitments` inserts ALL of
+ * `txn.commitments` unconditionally -- `transactOwned()` can't unshield). Each event's
+ * `startPosition` places its (real) commitments at the exact leaf index rather than relying on
+ * block/log-index ordering.
  */
 export async function scanAllLeaves(
   pool: EthersNS.Contract,
@@ -202,18 +210,41 @@ export async function scanAllLeaves(
       );
     });
   }
-  for (const filter of [
+  // PoolSol.insertCommitments only inserts the first `commitmentCiphertext.length` entries of
+  // txn.commitments as real tree leaves (lib/armada-poc's own circuit convention): when
+  // `unshield != none`, validateCiphertextCount requires EXACTLY ONE extra trailing commitment
+  // beyond commitmentCiphertext.length -- the unshield preimage's own hash, checked in
+  // validateUnshield for its hash binding, but NEVER inserted as a leaf (insertCommitments's loop
+  // bound is commitmentCiphertext.length, not commitments.length). The Transact event's own
+  // `ciphertext` array (txn.boundParams.commitmentCiphertext, PoolSol.applyTransaction's 4th
+  // event arg) has exactly that length, so it -- not `hash.length` -- is the real leaf count for
+  // a Transact event. TransactOwned has no such asymmetry: insertOwnedCommitments inserts ALL of
+  // txn.commitments unconditionally (transactOwned() can't unshield), so every `hash` entry there
+  // is a real leaf.
+  const transactLogs = await pool.queryFilter(
     pool.filters.Transact(),
+    deployBlock,
+    "latest",
+  );
+  for (const log of transactLogs) {
+    const parsed = iface.parseLog(log);
+    const start = Number(parsed!.args.startPosition);
+    const realLeafCount = (parsed!.args.ciphertext as EthersNS.Result[]).length;
+    (parsed!.args.hash as string[]).slice(0, realLeafCount).forEach((h, i) => {
+      leaves[start + i] = BigInt(h);
+    });
+  }
+  const ownedLogs = await pool.queryFilter(
     pool.filters.TransactOwned(),
-  ]) {
-    const logs = await pool.queryFilter(filter, deployBlock, "latest");
-    for (const log of logs) {
-      const parsed = iface.parseLog(log);
-      const start = Number(parsed!.args.startPosition);
-      (parsed!.args.hash as string[]).forEach((h, i) => {
-        leaves[start + i] = BigInt(h);
-      });
-    }
+    deployBlock,
+    "latest",
+  );
+  for (const log of ownedLogs) {
+    const parsed = iface.parseLog(log);
+    const start = Number(parsed!.args.startPosition);
+    (parsed!.args.hash as string[]).forEach((h, i) => {
+      leaves[start + i] = BigInt(h);
+    });
   }
 
   if (leaves.some((l) => l === undefined))
