@@ -992,7 +992,7 @@ async function main() {
       chainId: 31337,
       adaptContract: adjudicatorAddr as `0x${string}`,
       adaptParams: reclaimBinding,
-      ownerField: adjudicatorAddr as `0x${string}`,
+      ownerField: asOwnerField(BigInt(adjudicatorAddr)),
     };
     const prover = createSnarkjsProver();
     try {
@@ -1138,7 +1138,7 @@ async function main() {
       chainId: 31337,
       adaptContract: adjudicatorAddr as `0x${string}`,
       adaptParams: transferBinding,
-      ownerField: adjudicatorAddr as `0x${string}`,
+      ownerField: asOwnerField(BigInt(adjudicatorAddr)),
     };
     const prover = createSnarkjsProver();
     try {
