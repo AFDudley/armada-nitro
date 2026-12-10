@@ -19,6 +19,7 @@ services:
           --state /env --key-file /env/deployer.key --only armada_sol --verify-only
 
         mkdir -p /src/armada-poc/scripts/gates
+        cp /src/armada-nitro/env/gates/pool-tree.ts /src/armada-poc/scripts/gates/pool-tree.ts
         cp /src/armada-nitro/env/gates/armada-sol/scenarios.ts /src/armada-poc/scripts/gates/armada-sol-scenarios.ts
         cd /src/armada-poc
         DEPLOY_ENV=local CCTP_MODE=real npx hardhat run scripts/gates/armada-sol-scenarios.ts --network hub

@@ -1,12 +1,18 @@
 services:
   armada-charter-lifecycle-scenario:
     image: cerc/armada-nitro-env:${ARMADA_IMAGE_TAG}
-    # One scenario for HubCustodianSol's real FROST execute() and AdjudicatorSol/ConsensusAppSol's
-    # real challenge -> checkpoint -> conclude lifecycle (env/gates/armada-charter-lifecycle/
-    # scenarios.ts), against the Charter contracts the armada_sol reconciler module deployed.
-    # Like armada-sol-scenario, the job runs on the deployment's own docker network and reaches
-    # geth by its compose service name, and frost-signer (baked into this same image, same
-    # Dockerfile stage armada-frost-keygen uses) signs with the real key shares that job wrote.
+    # The FULL Ruling-6 live PoS acceptance chain (armada-laconic labbook
+    # 2026-12-09-charter-full-dsl-and-nitro-scope.md, Ruling 6): shield -> hub (real FROST
+    # execute()) enters real Aave v3 waUSDC and shields it -> depositFromNote (real plain
+    # transact() + ContractOwnedOutputRequest + encodeDepositBinding, including a held>0 top-up)
+    # -> challenge/checkpoint/conclude against the real ConsensusAppSol -> reclaim (real
+    # TransactOwned + AllocationType.GUARANTEE) -> transfer (AllocationType.SHIELD settlement,
+    # real TransactOwned) -> scan + unshield (real plain transact()) (env/gates/
+    # armada-charter-lifecycle/scenarios.ts), against the Charter contracts the armada_sol
+    # reconciler module deployed. Like armada-sol-scenario, the job runs on the deployment's own
+    # docker network and reaches geth by its compose service name, and frost-signer (baked into
+    # this same image, same Dockerfile stage armada-frost-keygen uses) signs with the real key
+    # shares that job wrote.
     working_dir: /src/armada-nitro/env
     entrypoint: ["sh", "-c"]
     command:
@@ -15,9 +21,13 @@ services:
 
         python3 -m reconciler \
           --target /src/armada-nitro/env/targets/fixturenet.json --rpc "$${HUB_RPC}" \
+          --state /env --key-file /env/deployer.key --only funding
+        python3 -m reconciler \
+          --target /src/armada-nitro/env/targets/fixturenet.json --rpc "$${HUB_RPC}" \
           --state /env --key-file /env/deployer.key --only armada_sol --verify-only
 
         mkdir -p /src/armada-poc/scripts/gates
+        cp /src/armada-nitro/env/gates/pool-tree.ts /src/armada-poc/scripts/gates/pool-tree.ts
         cp /src/armada-nitro/env/gates/armada-charter-lifecycle/scenarios.ts /src/armada-poc/scripts/gates/armada-charter-lifecycle-scenarios.ts
         cp /src/armada-nitro/env/gates/adjudicator-abi.ts /src/armada-poc/scripts/gates/adjudicator-abi.ts
         cd /src/armada-poc
@@ -28,6 +38,17 @@ services:
       FORGE_OUT_DIR: ${FORGE_OUT_DIR:-/src/armada-nitro/out}
       FROST_SHARE_DIR: ${FROST_SHARE_DIR:-/env}
       FROST_SIGNER: ${FROST_SIGNER:-frost-signer}
+      CIRCUITS_BUILD_DIR: ${CIRCUITS_BUILD_DIR:-/src/armada-circuits/build}
+      POOLSOL_SOURCE: ${POOLSOL_SOURCE:-/src/armada-nitro/env/armada-sol/PoolSol.sol}
+      # @armada/sdk's /node, /prover, /internal subpaths need package.json `exports`-aware
+      # module resolution to find their types (env/gates/armada-sol/scenarios.ts's own import
+      # comment) -- this gate now drives shield/depositFromNote/reclaim/transfer through the
+      # SAME SDK subpaths, so it needs the SAME override.
+      TS_NODE_COMPILER_OPTIONS: '{"module":"node16","moduleResolution":"node16"}'
+      # With ts-node's V8 compile cache, the prover's worker threads abort with "Fatal error ...
+      # unreachable code" in V8's code-cache deserializer on this image (armada-sol-scenario's
+      # own job comment).
+      DISABLE_V8_COMPILE_CACHE: "1"
     volumes:
       - armada_env:/env
 

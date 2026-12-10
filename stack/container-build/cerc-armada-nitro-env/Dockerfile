@@ -120,16 +120,19 @@ RUN /clone-source.sh "$SRC_ARMADA_POC_REPO" "$SRC_ARMADA_POC_COMMIT" armada-poc
 RUN cd /src/armada-poc && npm ci
 # @armada/sdk: armada-poc's own package.json pins an older commit
 # (github:ship-armada/armada-sdk#555621f4...) than the Wave 3 cutover's owned-shape/shielded-
-# fee-note work (armada-sdk @ w3-sdk-32-shapes-and-shielded-fees, 0d37777, env/sources.lock.json's
-# `armada-sdk` entry), which isn't pushed to any remote yet. It arrives the same way the owned
-# circuits below do: a local BuildKit additional build context (`armada-sdk-release`, build.sh),
-# packed with `npm pack` (exactly what a real publish would ship, per armada-sdk's own
-# package.json `files` allowlist) and installed over the git-pinned copy `npm ci` just fetched.
-# `--no-save` touches only node_modules/@armada/sdk, never armada-poc's own
-# package.json/package-lock.json -- env/gates/armada-sol/scenarios.ts (the only consumer here)
-# imports `@armada/sdk` directly, never armada-poc's own package.json version.
-COPY --from=armada-sdk-release armada-sdk-0d37777.tgz /tmp/armada-sdk-0d37777.tgz
-RUN cd /src/armada-poc && npm install --no-save /tmp/armada-sdk-0d37777.tgz && rm -f /tmp/armada-sdk-0d37777.tgz
+# fee-note work PLUS the contract-owned transact() output note API (`ownedNpk`,
+# `ContractOwnedOutputRequest`, `encodeDepositBinding`/`verifyDepositBinding`)
+# AdjudicatorSol.depositFromNote needs (armada-sdk @ w3-sdk-32-shapes-and-shielded-fees,
+# 2bd39a4, env/sources.lock.json's `armada-sdk` entry), which isn't pushed to any remote yet.
+# It arrives the same way the owned circuits below do: a local BuildKit additional build
+# context (`armada-sdk-release`, build.sh), packed with `npm pack` (exactly what a real
+# publish would ship, per armada-sdk's own package.json `files` allowlist) and installed over
+# the git-pinned copy `npm ci` just fetched. `--no-save` touches only node_modules/@armada/sdk,
+# never armada-poc's own package.json/package-lock.json -- every gate script that imports
+# `@armada/sdk` (armada-sol-scenario, armada-charter-lifecycle) gets it directly, never
+# armada-poc's own package.json version.
+COPY --from=armada-sdk-release armada-sdk-2bd39a4.tgz /tmp/armada-sdk-2bd39a4.tgz
+RUN cd /src/armada-poc && npm install --no-save /tmp/armada-sdk-2bd39a4.tgz && rm -f /tmp/armada-sdk-2bd39a4.tgz
 RUN cd /src/armada-poc && forge build
 RUN cd /src/armada-poc && npx hardhat compile
 
