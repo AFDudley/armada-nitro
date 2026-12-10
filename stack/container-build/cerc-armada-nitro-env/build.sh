@@ -84,7 +84,7 @@ build_args+=(--build-arg "ARMADA_CIRCUITS_REPO=${circuits_repo}"
 # contexts, overridable by env var for a host whose sibling checkouts live somewhere else.
 # `circuits-owned` must be the release's EXTRACTED directory (manifest.json + one dir per
 # shape); `armada-sdk-release` must be a directory holding exactly one file,
-# armada-sdk-2bd39a4.tgz (`npm pack` output, env/sources.lock.json's `armada-sdk` commit).
+# armada-sdk-c5a42e7.tgz (`npm pack` output, env/sources.lock.json's `armada-sdk` commit).
 circuits_owned_version=$(jq -r '."armada-circuits-owned".version' "$LOCK")
 # laconic-so's build-containers does not pass this process's environment through to build.sh (an
 # `ARMADA_CIRCUITS_OWNED_DIR=... laconic-so ...` override is silently dropped, confirmed empirically
@@ -95,8 +95,8 @@ circuits_owned_dir="${ARMADA_CIRCUITS_OWNED_DIR:-/home/rix/code/git_puller/repos
   exit 1
 }
 armada_sdk_release_dir="${ARMADA_SDK_RELEASE_DIR:-/home/rix/code/git_puller/repos/armada-sdk/.worktrees/w3-sdk-32-shapes-and-shielded-fees/release}"
-[ -f "${armada_sdk_release_dir}/armada-sdk-2bd39a4.tgz" ] || {
-  echo "cerc-armada-nitro-env/build.sh: ARMADA_SDK_RELEASE_DIR (${armada_sdk_release_dir}) has no armada-sdk-2bd39a4.tgz" >&2
+[ -f "${armada_sdk_release_dir}/armada-sdk-c5a42e7.tgz" ] || {
+  echo "cerc-armada-nitro-env/build.sh: ARMADA_SDK_RELEASE_DIR (${armada_sdk_release_dir}) has no armada-sdk-c5a42e7.tgz" >&2
   exit 1
 }
 local_contexts=(--build-context "circuits-owned=${circuits_owned_dir}"

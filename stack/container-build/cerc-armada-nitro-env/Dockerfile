@@ -123,7 +123,7 @@ RUN cd /src/armada-poc && npm ci
 # fee-note work PLUS the contract-owned transact() output note API (`ownedNpk`,
 # `ContractOwnedOutputRequest`, `encodeDepositBinding`/`verifyDepositBinding`)
 # AdjudicatorSol.depositFromNote needs (armada-sdk @ w3-sdk-32-shapes-and-shielded-fees,
-# 2bd39a4, env/sources.lock.json's `armada-sdk` entry), which isn't pushed to any remote yet.
+# c5a42e7, env/sources.lock.json's `armada-sdk` entry), which isn't pushed to any remote yet.
 # It arrives the same way the owned circuits below do: a local BuildKit additional build
 # context (`armada-sdk-release`, build.sh), packed with `npm pack` (exactly what a real
 # publish would ship, per armada-sdk's own package.json `files` allowlist) and installed over
@@ -131,8 +131,8 @@ RUN cd /src/armada-poc && npm ci
 # never armada-poc's own package.json/package-lock.json -- every gate script that imports
 # `@armada/sdk` (armada-sol-scenario, armada-charter-lifecycle) gets it directly, never
 # armada-poc's own package.json version.
-COPY --from=armada-sdk-release armada-sdk-2bd39a4.tgz /tmp/armada-sdk-2bd39a4.tgz
-RUN cd /src/armada-poc && npm install --no-save /tmp/armada-sdk-2bd39a4.tgz && rm -f /tmp/armada-sdk-2bd39a4.tgz
+COPY --from=armada-sdk-release armada-sdk-c5a42e7.tgz /tmp/armada-sdk-c5a42e7.tgz
+RUN cd /src/armada-poc && npm install --no-save /tmp/armada-sdk-c5a42e7.tgz && rm -f /tmp/armada-sdk-c5a42e7.tgz
 RUN cd /src/armada-poc && forge build
 RUN cd /src/armada-poc && npx hardhat compile
 

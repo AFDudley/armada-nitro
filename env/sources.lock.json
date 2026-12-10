@@ -64,7 +64,7 @@
   },
   "armada-sdk": {
     "repo": "ship-armada/armada-sdk",
-    "commit": "2bd39a473708637c57c9e1afa34145c2e9d1e29b",
-    "_comment": "the Wave 3 cutover's 32-shape owned release + 9-field Charter BoundParams + Ruling 15 shielded-fee-note work, PLUS the contract-owned transact() output note API (`ownedNpk`, `ContractOwnedOutputRequest`, `encodeDepositBinding`/`verifyDepositBinding`) AdjudicatorSol.depositFromNote needs (w3-sdk-32-shapes-and-shielded-fees); not pushed to any remote yet, so it is NOT in `sources[]` (clone-source.sh would fail to fetch it) -- it arrives as a packed `npm pack` tarball through a local BuildKit additional build context (`armada-sdk-release`, build.sh), installed over armada-poc's own git-pinned @armada/sdk dependency in the `src-armada-poc` stage."
+    "commit": "c5a42e777163471bb2593b20e3eacbf432d4afcd",
+    "_comment": "the Wave 3 cutover's 32-shape owned release + 9-field Charter BoundParams + Ruling 15 shielded-fee-note work, PLUS the contract-owned transact() output note API (`ownedNpk`, `ContractOwnedOutputRequest`, `encodeDepositBinding`/`verifyDepositBinding`) AdjudicatorSol.depositFromNote needs, PLUS the placeholder-ciphertext fix so a plain transact() with a contract-owned output satisfies PoolSol's own validateCiphertextCount (w3-sdk-32-shapes-and-shielded-fees; found live against the real fixturenet while exercising depositFromNote -- see src/tx/witness.ts's PLACEHOLDER_CIPHERTEXT); not pushed to any remote yet, so it is NOT in `sources[]` (clone-source.sh would fail to fetch it) -- it arrives as a packed `npm pack` tarball through a local BuildKit additional build context (`armada-sdk-release`, build.sh), installed over armada-poc's own git-pinned @armada/sdk dependency in the `src-armada-poc` stage."
   }
 }
