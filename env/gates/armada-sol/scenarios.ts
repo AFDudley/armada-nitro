@@ -40,8 +40,12 @@
  *      element array; independently confirmed by decoding a real receipt) gives `commitments[0]`
  *      (the plaintext preimage: npk, token, value after the shield fee), which hashes with
  *      Poseidon(npk, token, value) to the leaf each independent depth-16 tree (circomlibjs,
- *      Railgun's zero value, P2) expects. After the batch, `pool.merkleRoot()` (a real view
- *      call) must equal that independently computed root.
+ *      Railgun's zero value, P2) expects. Step 1 set a nonzero fee ratio, so PoolSol's own
+ *      `shield` (Ruling 15: shield fees must be shielded) ALSO emits a second `Shield` event per
+ *      note for a contract-owned fee-note credited to the treasury's npk, its own leaf inserted
+ *      right after the note's own leaf -- the independent tree below interleaves a fee leaf after
+ *      every main leaf to match. After the batch, `pool.merkleRoot()` (a real view call) must
+ *      equal that independently computed root.
  *   3. transact: a real Groth16 proof of a private transfer, made by Armada's SDK, shielded into
  *      and scanned directly from PoolSol itself (not a separate Armada pool): the engine loads
  *      PoolSol as its network (`engine.loadNetwork(chain, poolSol, ...)`, called directly rather
@@ -138,6 +142,11 @@ const TRANSFER_AMOUNT = ethers.parseUnits("3", 6);
 const FEE_NUM = 1n;
 const FEE_DEN = 200n;
 const FEE_RATIO_SLOT = 23n;
+// PoolSol's OWN storage slot for `treasuryFees` (solc's layout; `forge inspect
+// env/armada-sol/PoolSol.sol:PoolSol storageLayout`) -- a `mapping(address => uint256)`, so
+// the fee note's `feesBefore` for scenario 2 below (Ruling 15: shield fees must be shielded)
+// is read as `keccak256(abi.encode(token, TREASURY_FEES_SLOT))`.
+const TREASURY_FEES_SLOT = 22n;
 const TREE_DEPTH = 16;
 const SHIELD_NOTE_COUNT = 3;
 // ERC20 in Railgun/Armada's TokenType enum (src/armada/IArmadaPool.sol).
@@ -373,19 +382,81 @@ async function main() {
 
   // 2. shield three notes in one batched `shield(ShieldRequest[], address)` call, checking the
   // resulting Merkle root (IArmadaPool.shield / IShieldModule.Shield, see the module comment).
+  // Step 1 above already set a nonzero fee ratio, so PoolSol's own `shield` (Ruling 15: shield
+  // fees must be shielded, env/armada-sol/README.md's PoolSol section) emits a SECOND `Shield`
+  // event per note whenever that note's fee is nonzero: a contract-owned fee-note credited to
+  // the treasury's npk, inserted as its own leaf immediately after the note's own leaf, before
+  // the next request's own leaf -- the expected leaf list and event count below interleave a fee
+  // leaf after every main leaf this way, matching PoolSol.shield's own per-request insertion
+  // order exactly (confirmed against its own `if (0 < fee) { ... insertLeaf(feeCommitment) ...
+  // }` block, inside the same per-request loop iteration as the main leaf).
   {
     const poseidon = await buildPoseidon();
     const npks = Array.from({ length: SHIELD_NOTE_COUNT }, () =>
       BigInt(ethers.hexlify(ethers.randomBytes(31))),
     );
     const fee = (SHIELD_AMOUNT * FEE_NUM) / FEE_DEN;
-    const expectedCommitments = npks.map((npk) =>
-      BigInt(
-        poseidon.F.toString(
-          poseidon([npk, BigInt(usdcAddress), SHIELD_AMOUNT - fee]),
+    const treasury = BigInt(manifest.armadaSol.treasury);
+    // `treasuryFees[usdc]` BEFORE this call (0 on a never-shielded-before pool, but read live so
+    // this verdict stays correct on a re-run against an already-deployed pool too): PoolSol's own
+    // `feeNpk = Poseidon(treasury, feesBefore)` derivation means each of this batch's 3 fee notes
+    // (same per-note fee, but a different cumulative `feesBefore` each) gets a genuinely
+    // different npk/commitment, exactly like the 3 main notes' own random npks do.
+    const treasuryFeesBefore = BigInt(
+      await ethers.provider.getStorage(
+        poolSol,
+        ethers.keccak256(
+          ethers.AbiCoder.defaultAbiCoder().encode(
+            ["address", "uint256"],
+            [usdcAddress, TREASURY_FEES_SLOT],
+          ),
         ),
       ),
     );
+    // Leaves already in PoolSol's tree from any PRIOR shield (a previous run of this job
+    // against the same persisted deployment, or armada_sol.py's own idempotent apply(), never
+    // redeploys once `monorepoCommit` matches): the independent tree below must start from
+    // those, not just this batch's own leaves, or its root can never match PoolSol's real
+    // (cumulative, ever-growing) one.
+    const priorLogs = await pool.queryFilter(
+      pool.filters.Shield(),
+      manifest.armadaSol.deployBlock ?? 0,
+      "latest",
+    );
+    const priorLeaves: bigint[] = priorLogs.flatMap((log) => {
+      const parsed = iface.parseLog(log);
+      return (parsed!.args.commitments as ethers.Result[]).map(
+        (c: ethers.Result) =>
+          BigInt(
+            poseidon.F.toString(
+              poseidon([BigInt(c[0]), BigInt(c[1][1]), c[2]]),
+            ),
+          ),
+      );
+    });
+    const expectedLeaves: bigint[] = [...priorLeaves];
+    npks.forEach((npk, i) => {
+      expectedLeaves.push(
+        BigInt(
+          poseidon.F.toString(
+            poseidon([npk, BigInt(usdcAddress), SHIELD_AMOUNT - fee]),
+          ),
+        ),
+      );
+      if (fee > 0n) {
+        const feesBeforeThis = treasuryFeesBefore + BigInt(i) * fee;
+        const feeNpk = BigInt(
+          poseidon.F.toString(poseidon([treasury, feesBeforeThis])),
+        );
+        expectedLeaves.push(
+          BigInt(
+            poseidon.F.toString(poseidon([feeNpk, BigInt(usdcAddress), fee])),
+          ),
+        );
+      }
+    });
+    const expectedEventCount =
+      fee > 0n ? SHIELD_NOTE_COUNT * 2 : SHIELD_NOTE_COUNT;
     const shieldRequests = npks.map((npk) => [
       [
         ethers.toBeHex(npk, 32),
@@ -417,7 +488,7 @@ async function main() {
     const payerDelta = payerBefore - (await usdc.balanceOf(payer.address));
     const poolDelta = (await usdc.balanceOf(poolSol)) - poolBefore;
     const commitments: bigint[] =
-      events.length === SHIELD_NOTE_COUNT
+      events.length === expectedEventCount
         ? events
             .flatMap((e) => e!.args.commitments as ethers.Result[])
             .map((c: ethers.Result) =>
@@ -432,24 +503,26 @@ async function main() {
               ),
             )
         : [];
+    const thisBatchLeaves = expectedLeaves.slice(priorLeaves.length);
     const eventsOk =
-      events.length === SHIELD_NOTE_COUNT &&
+      events.length === expectedEventCount &&
       events.every((e) => e!.args.commitments.length === 1) &&
-      commitments.length === SHIELD_NOTE_COUNT &&
-      commitments.every((c, i) => c === expectedCommitments[i]) &&
+      commitments.length === thisBatchLeaves.length &&
+      commitments.every((c, i) => c === thisBatchLeaves[i]) &&
       payerDelta === SHIELD_AMOUNT * BigInt(SHIELD_NOTE_COUNT) &&
       poolDelta === SHIELD_AMOUNT * BigInt(SHIELD_NOTE_COUNT);
 
     const onChainRoot = BigInt(await pool.merkleRoot());
-    const computedRoot = treeRoot(poseidon, expectedCommitments);
+    const computedRoot = treeRoot(poseidon, expectedLeaves);
     const rootsOk = onChainRoot === computedRoot;
 
     recordVerdict({
       fn: "shield",
       pass: eventsOk && rootsOk,
       detail:
-        `tx ${receipt!.hash}; ${SHIELD_NOTE_COUNT} notes; payer -${payerDelta}; ` +
-        `pool +${poolDelta}; merkleRoot() ${ethers.toBeHex(onChainRoot, 32)} ` +
+        `tx ${receipt!.hash}; ${SHIELD_NOTE_COUNT} notes, ${expectedEventCount} Shield events ` +
+        `(fee=${fee} per note); payer -${payerDelta}; pool +${poolDelta}; ` +
+        `merkleRoot() ${ethers.toBeHex(onChainRoot, 32)} ` +
         `(independent depth-16 root ${ethers.toBeHex(computedRoot, 32)})`,
     });
   }
