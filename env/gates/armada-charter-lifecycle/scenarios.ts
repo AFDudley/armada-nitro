@@ -607,6 +607,12 @@ async function main() {
       });
       const calldata = handle.toTransactCalldata();
       const decoded = poolIface.decodeFunctionData("transact", calldata.data);
+      // `decoded[0]` is an ethers `Result` (frozen/proxied, extends Array but refuses in-place
+      // mutation) -- re-encoding it directly into another call makes ethers' own tuple walker
+      // throw ("Cannot assign to read only property") when it tries to normalize the array
+      // in place. `toArray(true)` deep-converts every nested Result (including the nested
+      // Transaction/BoundParams/SnarkProof tuples) into a plain, mutable array first.
+      const decodedTransactions = (decoded[0] as ethers.Result).toArray(true);
       const adjudicatorWithSigner = adjudicator.connect(
         broadcaster,
       ) as typeof adjudicator;
@@ -615,7 +621,7 @@ async function main() {
           ledgerChannelId,
           expectedHeld,
           toBig(depositRandomHex),
-          decoded[0],
+          decodedTransactions,
         )
       ).wait();
       if (!receipt || receipt.status !== 1)
@@ -967,6 +973,7 @@ async function main() {
         "transactOwned",
         calldata.data,
       );
+      const decodedTransactions = (decoded[0] as ethers.Result).toArray(true);
       const reclaimArgs = {
         sourceChannelId: ledgerChannelId,
         fixedPart: ledgerFixedPart,
@@ -1004,7 +1011,7 @@ async function main() {
           encodeOutcome(newSourceOutcome),
           0n, // sourceRandom -- unused on-chain: newSourceHeld == 0 (full reclaim, no ledger remainder)
           toBig(reclaimTargetRandomHex),
-          decoded[0],
+          decodedTransactions,
         )
       ).wait();
       if (!receipt || receipt.status !== 1)
@@ -1112,6 +1119,7 @@ async function main() {
         "transactOwned",
         calldata.data,
       );
+      const decodedTransactions = (decoded[0] as ethers.Result).toArray(true);
       const receipt = await (
         await adjudicator.connect(broadcaster).getFunction("transfer")(
           0n, // assetIndex
@@ -1120,7 +1128,7 @@ async function main() {
           virtualStateHashValue,
           [], // indices -- not supported, always empty
           0n, // remainderRandom -- unused: remainder == 0 (Alice's allocation absorbs the full surplus)
-          decoded[0],
+          decodedTransactions,
         )
       ).wait();
       if (!receipt || receipt.status !== 1)
