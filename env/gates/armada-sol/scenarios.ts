@@ -162,6 +162,7 @@ function poolInterface(source: string): ethers.Interface {
     `function transactOwned(${POOL_TXN}[] batch)`,
     "function merkleRoot() view returns (bytes32)",
     "function treeNumber() view returns (uint256)",
+    "function nextLeafIndex() view returns (uint256)",
     // lib/armada-poc/contracts/privacy-pool/interfaces/{IShieldModule,ITransactModule}.sol --
     // the exact events Charter's PoolSol is vendored to emit in place of today's `Shielded`.
     `event Shield(uint256 treeNumber, uint256 startPosition, ${PREIMAGE}[] commitments, ${SHIELD_CIPHERTEXT}[] shieldCiphertext, uint256[] fees)`,
