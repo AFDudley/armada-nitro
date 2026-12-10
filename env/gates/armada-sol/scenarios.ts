@@ -271,6 +271,62 @@ function toPositionalShieldRequest(shieldRequest: {
   ];
 }
 
+/**
+ * Every leaf PoolSol's real tree currently holds, in position order, reconstructed
+ * independently of the pool's own `insertLeaf` -- across ALL THREE leaf-inserting event types
+ * (`Shield`, `Transact`, `TransactOwned`), not just `Shield`: once any real `transact`/
+ * `transactOwned` call has landed (e.g. a prior run of this job against the same persisted
+ * deployment), its own output commitments are ALSO leaves, and a reconstruction that only
+ * scans `Shield` silently undercounts from that point on. `Shield`'s own `commitments` are
+ * plaintext preimages (independently Poseidon-hashed here, same formula `hashPreimage` uses);
+ * `Transact`/`TransactOwned` emit the already-computed commitment hash directly (`hash`), so
+ * those are used verbatim. Each event's `startPosition` places its commitments at the exact
+ * leaf index rather than relying on block/log-index ordering.
+ */
+async function scanAllLeaves(
+  pool: ethers.Contract,
+  iface: ethers.Interface,
+  poseidon: PoseidonHasher,
+  deployBlock: number,
+): Promise<bigint[]> {
+  const total = Number(await pool.nextLeafIndex());
+  const leaves: (bigint | undefined)[] = new Array(total);
+
+  const shieldLogs = await pool.queryFilter(
+    pool.filters.Shield(),
+    deployBlock,
+    "latest",
+  );
+  for (const log of shieldLogs) {
+    const parsed = iface.parseLog(log);
+    const start = Number(parsed!.args.startPosition);
+    (parsed!.args.commitments as ethers.Result[]).forEach((c, i) => {
+      leaves[start + i] = BigInt(
+        poseidon.F.toString(poseidon([BigInt(c[0]), BigInt(c[1][1]), c[2]])),
+      );
+    });
+  }
+  for (const filter of [
+    pool.filters.Transact(),
+    pool.filters.TransactOwned(),
+  ]) {
+    const logs = await pool.queryFilter(filter, deployBlock, "latest");
+    for (const log of logs) {
+      const parsed = iface.parseLog(log);
+      const start = Number(parsed!.args.startPosition);
+      (parsed!.args.hash as string[]).forEach((h, i) => {
+        leaves[start + i] = BigInt(h);
+      });
+    }
+  }
+
+  if (leaves.some((l) => l === undefined))
+    throw new Error(
+      `scanAllLeaves: gap in the reconstructed ${total}-leaf tree (a leaf-inserting event this script doesn't scan?)`,
+    );
+  return leaves as bigint[];
+}
+
 async function main() {
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf-8"));
   const poolSol: string = manifest.armadaSol.pool;
@@ -376,27 +432,17 @@ async function main() {
         ),
       ),
     );
-    // Leaves already in PoolSol's tree from any PRIOR shield (a previous run of this job
-    // against the same persisted deployment, or armada_sol.py's own idempotent apply(), never
-    // redeploys once `monorepoCommit` matches): the independent tree below must start from
-    // those, not just this batch's own leaves, or its root can never match PoolSol's real
-    // (cumulative, ever-growing) one.
-    const priorLogs = await pool.queryFilter(
-      pool.filters.Shield(),
+    // Leaves already in PoolSol's tree from any PRIOR shield/transact/transactOwned (a previous
+    // run of this job against the same persisted deployment, or armada_sol.py's own idempotent
+    // apply(), never redeploys once `monorepoCommit` matches): the independent tree below must
+    // start from those, not just this batch's own leaves, or its root can never match PoolSol's
+    // real (cumulative, ever-growing) one.
+    const priorLeaves: bigint[] = await scanAllLeaves(
+      pool,
+      iface,
+      poseidon,
       manifest.armadaSol.deployBlock ?? 0,
-      "latest",
     );
-    const priorLeaves: bigint[] = priorLogs.flatMap((log) => {
-      const parsed = iface.parseLog(log);
-      return (parsed!.args.commitments as ethers.Result[]).map(
-        (c: ethers.Result) =>
-          BigInt(
-            poseidon.F.toString(
-              poseidon([BigInt(c[0]), BigInt(c[1][1]), c[2]]),
-            ),
-          ),
-      );
-    });
     const expectedLeaves: bigint[] = [...priorLeaves];
     npks.forEach((npk, i) => {
       expectedLeaves.push(
@@ -506,26 +552,14 @@ async function main() {
     );
     const requestedValue = ethers.parseUnits("5", 6);
 
-    const scanShieldLeaves = async (): Promise<bigint[]> => {
-      const logs = await pool.queryFilter(
-        pool.filters.Shield(),
+    const position = (
+      await scanAllLeaves(
+        pool,
+        iface,
+        poseidon,
         manifest.armadaSol.deployBlock ?? 0,
-        "latest",
-      );
-      return logs.flatMap((log) => {
-        const parsed = iface.parseLog(log);
-        return (parsed!.args.commitments as ethers.Result[]).map(
-          (c: ethers.Result) =>
-            BigInt(
-              poseidon.F.toString(
-                poseidon([BigInt(c[0]), BigInt(c[1][1]), c[2]]),
-              ),
-            ),
-        );
-      });
-    };
-
-    const position = (await scanShieldLeaves()).length;
+      )
+    ).length;
 
     await (await usdc.connect(payer).approve(poolSol, requestedValue)).wait();
     await (
@@ -547,7 +581,12 @@ async function main() {
       )
     ).wait();
 
-    const leaves = await scanShieldLeaves();
+    const leaves = await scanAllLeaves(
+      pool,
+      iface,
+      poseidon,
+      manifest.armadaSol.deployBlock ?? 0,
+    );
     const onChainRootAfterShield = BigInt(await pool.merkleRoot());
     const computedRootAfterShield = treeRoot(poseidon, leaves);
     if (onChainRootAfterShield !== computedRootAfterShield)
