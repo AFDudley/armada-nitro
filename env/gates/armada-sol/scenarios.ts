@@ -687,9 +687,24 @@ async function main() {
       rpc: { urls: [process.env.HUB_RPC || "http://127.0.0.1:8545"] },
       storage: new MemoryStorageAdapter(),
       prover: createSnarkjsProver(),
-      artifacts: new FilesystemArtifactSource(CIRCUITS_BUILD_DIR, {
-        dangerouslySkipIntegrity: true,
-      }),
+      // FilesystemArtifactSource expects the FLAT packaged-release layout
+      // (<shape>/main_<shape>.wasm); the baked-in plain-shape release (v0.1.0-dev,
+      // env/sources.lock.json's `armada-circuits` entry) still has circom's raw compiler
+      // output layout (<shape>/main_<shape>_js/main_<shape>.wasm) -- a tiny inline
+      // ArtifactSource reads that nested path directly instead.
+      artifacts: {
+        async resolve(shape: { nullifiers: number; commitments: number }) {
+          const key = `${shape.nullifiers}x${shape.commitments}`;
+          const dir = `${CIRCUITS_BUILD_DIR}/${key}`;
+          const wasm = fs.readFileSync(
+            `${dir}/main_${key}_js/main_${key}.wasm`,
+          );
+          const zkey = fs.readFileSync(`${dir}/final.zkey`);
+          const vkeyRaw = fs.readFileSync(`${dir}/vkey.json`);
+          const vkey = JSON.parse(vkeyRaw.toString("utf-8"));
+          return { wasm, zkey, vkey, vkeyRaw };
+        },
+      },
     };
     const sdk = await createArmadaSdk(config);
     let detail: string;
