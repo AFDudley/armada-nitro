@@ -1197,14 +1197,17 @@ async function main() {
       usdcAddress,
       ledgerHeld,
     );
-    const preimage = await pool.preimageOf(
+    // pool.preimageOf's ABI type (PREIMAGE, built by poolInterface) is a bare, unnamed tuple
+    // string -- same reason toPositionalShieldRequest exists for shield() -- so the return value
+    // has no .npk/.value/.token named properties, only positional indices.
+    const preimage = (await pool.preimageOf(
       ethers.toBeHex(expectedCommitment, 32),
-    );
+    )) as ethers.Result;
+    const preimageToken = preimage[1] as ethers.Result;
     if (
-      BigInt(preimage.npk) !== toBig(aliceSettlementNpk.slice(2)) ||
-      BigInt(preimage.value) !== ledgerHeld ||
-      (preimage.token.tokenAddress as string).toLowerCase() !==
-        usdcAddress.toLowerCase()
+      BigInt(preimage[0] as string) !== toBig(aliceSettlementNpk.slice(2)) ||
+      BigInt(preimage[2] as bigint) !== ledgerHeld ||
+      (preimageToken[1] as string).toLowerCase() !== usdcAddress.toLowerCase()
     )
       throw new Error(
         `on-chain preimageOf(${ethers.toBeHex(expectedCommitment, 32)}) does not match the predicted settlement note`,
