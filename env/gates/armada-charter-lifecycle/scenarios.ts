@@ -607,16 +607,16 @@ async function main() {
       });
       const calldata = handle.toTransactCalldata();
       const decoded = poolIface.decodeFunctionData("transact", calldata.data);
+      const adjudicatorWithSigner = adjudicator.connect(
+        broadcaster,
+      ) as typeof adjudicator;
       const receipt = await (
-        await broadcaster.sendTransaction({
-          to: adjudicatorAddr,
-          data: adjudicator.interface.encodeFunctionData("depositFromNote", [
-            ledgerChannelId,
-            expectedHeld,
-            toBig(depositRandomHex),
-            decoded[0],
-          ]),
-        })
+        await adjudicatorWithSigner.getFunction("depositFromNote")(
+          ledgerChannelId,
+          expectedHeld,
+          toBig(depositRandomHex),
+          decoded[0],
+        )
       ).wait();
       if (!receipt || receipt.status !== 1)
         throw new Error("depositFromNote: tx reverted");
@@ -999,16 +999,13 @@ async function main() {
         },
       ];
       const receipt = await (
-        await broadcaster.sendTransaction({
-          to: adjudicatorAddr,
-          data: adjudicator.interface.encodeFunctionData("reclaim", [
-            reclaimArgs,
-            encodeOutcome(newSourceOutcome),
-            0n, // sourceRandom -- unused on-chain: newSourceHeld == 0 (full reclaim, no ledger remainder)
-            toBig(reclaimTargetRandomHex),
-            decoded[0],
-          ]),
-        })
+        await adjudicator.connect(broadcaster).getFunction("reclaim")(
+          reclaimArgs,
+          encodeOutcome(newSourceOutcome),
+          0n, // sourceRandom -- unused on-chain: newSourceHeld == 0 (full reclaim, no ledger remainder)
+          toBig(reclaimTargetRandomHex),
+          decoded[0],
+        )
       ).wait();
       if (!receipt || receipt.status !== 1)
         throw new Error("reclaim: tx reverted");
@@ -1116,18 +1113,15 @@ async function main() {
         calldata.data,
       );
       const receipt = await (
-        await broadcaster.sendTransaction({
-          to: adjudicatorAddr,
-          data: adjudicator.interface.encodeFunctionData("transfer", [
-            0n, // assetIndex
-            virtualChannelId,
-            encodeOutcome(virtualFinalOutcome),
-            virtualStateHashValue,
-            [], // indices -- not supported, always empty
-            0n, // remainderRandom -- unused: remainder == 0 (Alice's allocation absorbs the full surplus)
-            decoded[0],
-          ]),
-        })
+        await adjudicator.connect(broadcaster).getFunction("transfer")(
+          0n, // assetIndex
+          virtualChannelId,
+          encodeOutcome(virtualFinalOutcome),
+          virtualStateHashValue,
+          [], // indices -- not supported, always empty
+          0n, // remainderRandom -- unused: remainder == 0 (Alice's allocation absorbs the full surplus)
+          decoded[0],
+        )
       ).wait();
       if (!receipt || receipt.status !== 1)
         throw new Error("transfer: tx reverted");
