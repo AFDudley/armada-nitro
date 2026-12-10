@@ -104,10 +104,12 @@ from reconciler.modules.armada import _SEPOLIA_POOL, _TESTING_ARTIFACT_CONFIGS
 
 # The owned shapes this module's Groth16Verifier registers for the Charter pool's real
 # `transactOwned`/`verifyOwned` path (AdjudicatorSol's own `depositFromNote`/`transfer`/
-# `reclaim`, each a single-nullifier/single-commitment owned spend) -- armada-circuits'
-# real `N+M+3` IC `TransactOwned` build (armada-circuits @ w1-circuits-owned-shapes) has every
-# shape 1x1_owned through 8x4_owned; only (1, 1) is needed for AdjudicatorSol's own usage.
-_OWNED_TESTING_ARTIFACT_CONFIGS: list[tuple[int, int]] = [(1, 1)]
+# `reclaim`, each a single-nullifier/single-commitment owned spend, PLUS `depositFromNote`'s
+# `depositMerge` held>0 top-up path, a two-nullifier/single-commitment owned spend merging the
+# existing held note with the fresh deposit note) -- armada-circuits' real `N+M+3` IC
+# `TransactOwned` build (armada-circuits @ w1-circuits-owned-shapes) has every shape 1x1_owned
+# through 8x4_owned; (1, 1) and (2, 1) are the only shapes AdjudicatorSol's own usage needs.
+_OWNED_TESTING_ARTIFACT_CONFIGS: list[tuple[int, int]] = [(1, 1), (2, 1)]
 
 _SOURCE_DIR = Path(__file__).resolve().parents[2] / "armada-sol"
 _SOURCE = _SOURCE_DIR / "PoolSol.sol"

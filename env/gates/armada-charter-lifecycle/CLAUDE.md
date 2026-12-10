@@ -16,16 +16,23 @@ on the fixturenet.
   - `depositFromNote` / `depositFromNoteTopUp` — `AdjudicatorSol.depositFromNote`, each a real
     plain `transact()` Groth16 proof whose SOLE output is `@armada/sdk@2bd39a47`'s
     `ContractOwnedOutputRequest(owner: AdjudicatorSol, random, value)`, bound via
-    `encodeDepositBinding(channelId, expectedHeld)` (the SDK gap the previous revision of this
-    file documented is now closed). The first funds the ledger channel from `held=0` and PASSes;
-    the second (`held>0` top-up) is EXPECTED TO FAIL and is recorded as a real, honest FAIL — see
-    the script's own comment for the exact root cause: `AdjudicatorSol.depositFromNote`
-    (env/armada-sol/AdjudicatorSol.sol) computes `amount = held + depositNote.value` and then
-    requires `preimageOf(newCommitment).value == amount`, but `preimageOf(newCommitment)` IS
-    `depositNote` by PoolSol's own hash-binding (`recordTransactOutputs`), so the check reduces to
-    `depositNote.value == held + depositNote.value` — satisfiable only when `held == 0`, for ANY
-    deposit value. A real, structural `AdjudicatorSol.sol` bug, not a flaky failure; not papered
-    over here.
+    `encodeDepositBinding(channelId, expectedHeld)`. The first funds the ledger channel from
+    `held=0`. The second (`held>0` top-up) ALSO sends a SECOND, real `2x1_owned` `transactOwned()`
+    Groth16 proof (`depositMerge`, `AdjudicatorSol.sol`'s `depositMergeBinding`, selector
+    `0xe85da78c`) merging the existing held note with the fresh deposit note into one new held
+    note — the fix (armada-laconic-mono @ `6a5ccb55f`) for the held>0 drop an earlier revision of
+    this script documented and exercised as a real, structural bug (`depositFromNote` computed
+    `amount = held + depositNote.value` and then required `preimageOf(newCommitment).value ==
+    amount`, but `preimageOf(newCommitment)` IS `depositNote` by PoolSol's own hash-binding,
+    making the check unsatisfiable whenever `held != 0`). The deposit's own plain `transact()`
+    proof mints `depositCommitment`, which `PoolSol.transact` records into `rootHistory`
+    immediately, inside the SAME top-level `depositFromNote` call; `depositMerge`'s own
+    `2x1_owned` proof is computed against that exact post-deposit root and spends
+    `[oldCommitment, depositCommitment]`, strictly bound via `pool.ownedNullifierOf(adjudicator,
+    <commitment>)` (an injective per-leaf nullifier, `PoolSol`'s own `leafRecorded`/`leafPos`
+    duplicate-commitment check) and `depositMergeBinding(channelId, oldCommitment,
+    depositCommitment)`. Also proves, via a live `staticCall`, that a mergeTx with its two
+    nullifiers swapped (each now bound to the OTHER note, not its own) reverts `wrongNullifier`.
   - `challenge` / `checkpoint` / `conclude` — the funded `[aliceEOA, hubCustodianSol]` LEDGER
     channel, concluding on a real outcome (two zero-amount placeholder `SIMPLE` allocations plus
     an `AllocationType.GUARANTEE` allocation naming a second, virtual channel).
@@ -51,8 +58,8 @@ on the fixturenet.
     path out) and spendable later by a real EdDSA-signed plain `transact()`, with no SDK changes
     needed.
 
-  Prints one line `VERDICT <name> PASS|FAIL <detail>` per scenario (the documented
-  `depositFromNoteTopUp` FAIL included — never swallowed), and exits non-zero on any FAIL.
+  Prints one line `VERDICT <name> PASS|FAIL <detail>` per scenario, and exits non-zero on any
+  FAIL.
   Imports `./adjudicator-abi` (the shared, forge-artifact-backed AdjudicatorSol ABI loader every
   gate that calls into it uses) and `./pool-tree` (the shared PoolSol ABI/depth-16 Poseidon tree
   helpers `env/gates/armada-sol/scenarios.ts` also uses), both copied alongside this file at job

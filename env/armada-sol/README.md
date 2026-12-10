@@ -17,7 +17,15 @@ and the initial fee ratio, in that order. `shield` mints shield fees as a shield
 note to the treasury's `npk` (never an unshielded `withdrawFees` balance -- Ruling 15/Ruling 6 of
 `labbook/2026-10-18-treasury-governance-baal-safe-shielded.md` and
 `labbook/2026-12-09-charter-full-dsl-and-nitro-scope.md`), and `transact`/`transactOwned` revert
-`redirectUnsupported()` on `UnshieldType.redirect` (deferred alongside CCTP).
+`redirectUnsupported()` on `UnshieldType.redirect` (deferred alongside CCTP). `insertLeaf` requires
+`!leafRecorded[leaf]` (else `duplicateCommitment()`), making commitment -> `LeafPosition` injective
+by construction, and writes `leafRecorded[leaf]`/`leafPos[leaf]` after it; two views read that
+mapping back -- `leafPositionOf(bytes32)` (else `unknownCommitment()`) and
+`ownedNullifierOf(address owner, bytes32 commitment)` (`PoseidonT3(addressWord(owner),
+leafPositionOf(commitment).startPosition)`) -- so an owned note's nullifier can be recomputed
+on-chain from its commitment alone, independent of which channel holds it (the injective
+per-leaf binding `AdjudicatorSol.sol`'s own `transfer`/`reclaimSettle`/`depositMerge` check every
+owned spend against, closing a cross-channel nullifier-reuse gap an earlier build had).
 
 `provenance.json` (PoolSol) and `groth16-verifier-provenance.json` (Groth16Verifier) each record:
 
@@ -141,6 +149,19 @@ selector of the Armada pool function it invokes. Unlike the earlier (pre-Nitro-p
 declares its own `library PoseidonT3` (`ownedNpk`'s libcall, the deposit/transfer/reclaim owned-note
 derivation) -- one `links` entry, resolved against the SAME real PoseidonT3 deployment PoolSol
 itself links; its only immutable is the pool address (`immutables.pool`).
+
+`AdjudicatorSol.sol` (armada-laconic-mono @ `e7f09aa54`) fixed two bugs an earlier build had:
+`depositFromNote`'s `held>0` top-up used to drop the existing holding on the floor (it spent only
+the new deposit transaction, never merging it with what the channel already held); a second
+`pool.transactOwned` spend, `depositMerge` (`mergeTx`, selector `0xe85da78c`'s own
+`depositMergeBinding`/`depositMergeBindingOf`), now merges `[oldCommitment, depositCommitment]`
+into one `mergedCommitment` (`value == held + depositVal`) when `held>0`; `depositFromNote`'s own
+selector moved to `0x8c6bd34b` under its longer argument list (`mergeTx` appended). Separately,
+`transfer`/`reclaimSettle` used to accept a nullifier proven for a DIFFERENT channel's holding of
+the same asset; both now call `PoolSol.ownedNullifierOf(address owner, bytes32 commitment)`
+(selector `0x99962f02`, PoolSol's own injective `leafPositionOf`-backed per-leaf nullifier), so
+every spend check binds strictly to the specific channel's `holdings[asset][channelId]`
+commitment, not just to the adjudicator's own address.
 
 `adjudicator-sol-provenance.json`'s `solc` profile additionally sets `metadataBytecodeHash: "none"`
 (`_compile_source()` in `env/reconciler/modules/armada_sol.py` reads this field and passes

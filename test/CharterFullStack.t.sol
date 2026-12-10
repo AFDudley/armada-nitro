@@ -288,7 +288,7 @@ contract CharterFullStackTest is Test {
         AdjudicatorSol.Transaction[] memory depositTxs = new AdjudicatorSol.Transaction[](1);
         depositTxs[0] = depositTx;
 
-        adjudicator.depositFromNote(channelId, 0, 0, depositTxs);
+        adjudicator.depositFromNote(channelId, 0, 0, 0, depositTxs, new AdjudicatorSol.Transaction[](0));
 
         assertEq(adjudicator.heldValue(address(usdc), channelId), baseValue, 'channel holds the deposited value as a note');
         assertEq(usdc.balanceOf(address(adjudicator)), 0, 'AdjudicatorSol never touches raw ERC-20 for note-native custody');
@@ -346,7 +346,7 @@ contract CharterFullStackTest is Test {
         txs[0] = depositTx;
 
         vm.expectRevert(AdjudicatorSol.mustNotUnshield.selector);
-        adjudicator.depositFromNote(channelId, 0, 0, txs);
+        adjudicator.depositFromNote(channelId, 0, 0, 0, txs, new AdjudicatorSol.Transaction[](0));
     }
 
     // ---- Step E (part 2): a non-FROST (wrong-key) hub signature fails conclude ---------------

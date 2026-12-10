@@ -393,7 +393,7 @@ contract AdjudicatorSolTest is Test {
         // for the real success path) returns, but AdjudicatorSol's own post-call guard
         // (`0 < transaction.commitments.length`) still reverts.
         vm.expectRevert(AdjudicatorSol.noOutput.selector);
-        mockAdjudicator.depositFromNote(channelId, 0, 0, txs);
+        mockAdjudicator.depositFromNote(channelId, 0, 0, 0, txs, new AdjudicatorSol.Transaction[](0));
     }
 
     function test_depositFromNote_rejectsUnshieldNormal() public {
@@ -409,7 +409,7 @@ contract AdjudicatorSolTest is Test {
             address(adjudicator)
         );
         vm.expectRevert(AdjudicatorSol.mustNotUnshield.selector);
-        adjudicator.depositFromNote(channelId, 0, 0, txs);
+        adjudicator.depositFromNote(channelId, 0, 0, 0, txs, new AdjudicatorSol.Transaction[](0));
     }
 
     function test_depositFromNote_rejectsWrongAdaptContract() public {
@@ -425,7 +425,7 @@ contract AdjudicatorSolTest is Test {
             address(0xBEEF) // NOT the adjudicator
         );
         vm.expectRevert(AdjudicatorSol.wrongAdaptContract.selector);
-        adjudicator.depositFromNote(channelId, 0, 0, txs);
+        adjudicator.depositFromNote(channelId, 0, 0, 0, txs, new AdjudicatorSol.Transaction[](0));
     }
 
     function test_depositFromNote_rejectsWrongAdaptParams() public {
@@ -440,7 +440,7 @@ contract AdjudicatorSolTest is Test {
             address(adjudicator)
         );
         vm.expectRevert(AdjudicatorSol.wrongAdaptParams.selector);
-        adjudicator.depositFromNote(channelId, 0, 0, txs);
+        adjudicator.depositFromNote(channelId, 0, 0, 0, txs, new AdjudicatorSol.Transaction[](0));
     }
 
     function test_depositFromNote_rejectsUnconfiguredAsset() public {
@@ -456,7 +456,7 @@ contract AdjudicatorSolTest is Test {
             address(adjudicator)
         );
         vm.expectRevert(AdjudicatorSol.assetNotConfigured.selector);
-        adjudicator.depositFromNote(channelId, 0, 0, txs);
+        adjudicator.depositFromNote(channelId, 0, 0, 0, txs, new AdjudicatorSol.Transaction[](0));
     }
 
     function test_depositFromNote_rejectsWrongExpectedHeld() public {
@@ -473,7 +473,7 @@ contract AdjudicatorSolTest is Test {
             address(adjudicator)
         );
         vm.expectRevert(AdjudicatorSol.heldMismatch.selector);
-        adjudicator.depositFromNote(channelId, expectedHeld, 0, txs);
+        adjudicator.depositFromNote(channelId, expectedHeld, 0, 0, txs, new AdjudicatorSol.Transaction[](0));
     }
 
     function test_depositFromNote_rejectsNonErc20() public {
@@ -489,7 +489,7 @@ contract AdjudicatorSolTest is Test {
             address(adjudicator)
         );
         vm.expectRevert(AdjudicatorSol.notErc20.selector);
-        adjudicator.depositFromNote(channelId, 0, 0, txs);
+        adjudicator.depositFromNote(channelId, 0, 0, 0, txs, new AdjudicatorSol.Transaction[](0));
     }
 
     // ---- deposit against a real mock pool, then transfer guards ----------------------------
@@ -603,7 +603,7 @@ contract AdjudicatorSolTest is Test {
         depositTx.commitments = commitments;
         AdjudicatorSol.Transaction[] memory deposits = new AdjudicatorSol.Transaction[](1);
         deposits[0] = depositTx;
-        mockAdjudicator.depositFromNote(channelId, 0, 0, deposits);
+        mockAdjudicator.depositFromNote(channelId, 0, 0, 0, deposits, new AdjudicatorSol.Transaction[](0));
         assertEq(mockAdjudicator.heldValue(usdc, channelId), uint256(depositValue));
     }
 

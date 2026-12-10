@@ -42,6 +42,8 @@ contract PoolSol {
     error transferFailed();
     error ciphertextCountMismatch();
     error redirectUnsupported();
+    error duplicateCommitment();
+    error unknownCommitment();
     event FeeRatioSet(uint128 num, uint128 den);
     event Shield(uint256 treeNumber, uint256 startPosition, CommitmentPreimage[] commitments, ShieldCiphertext[] shieldCiphertext, uint256[] fees);
     event Transact(uint256 treeNumber, uint256 startPosition, bytes32[] hash, CommitmentCiphertext[] ciphertext);
@@ -156,6 +158,8 @@ contract PoolSol {
     mapping(bytes32 => CommitmentPreimage) internal preimages;
     mapping(address => uint256) internal treasuryFees;
     FeeRatio internal feeRatio;
+    mapping(bytes32 => LeafPosition) internal leafPos;
+    mapping(bytes32 => bool) internal leafRecorded;
     address internal immutable feeAdmin;
     address internal immutable treasury;
     address internal immutable verifier;
@@ -171,9 +175,12 @@ contract PoolSol {
         rootHist[0][bytes32(uint256(EMPTY_TREE_ROOT))] = true;
     }
 
-    function insertLeaf(bytes32 leaf) internal returns (LeafPosition memory) {
+    function rollIfNeeded(uint256 count) internal {
         uint256 i0 = nextLeafIdx;
-        if ((i0 == 65536)) {
+        uint256 needed = 0;
+        unchecked { needed = (i0 + count); }
+        if (!((needed >= i0))) revert arithmetic();
+        if ((needed > 65536)) {
             uint256 tn0 = treeNo;
             uint256 tn1 = 0;
             unchecked { tn1 = (tn0 + 1); }
@@ -181,6 +188,11 @@ contract PoolSol {
             treeNo = tn1;
             nextLeafIdx = 0;
         }
+    }
+
+    function insertLeaf(bytes32 leaf) internal returns (LeafPosition memory) {
+        bool already = leafRecorded[leaf];
+        if (!(!(already))) revert duplicateCommitment();
         uint256 i = nextLeafIdx;
         InsertAcc memory acc0 = InsertAcc(i, leaf);
         InsertAcc memory acc = acc0;
@@ -200,14 +212,21 @@ contract PoolSol {
             acc = nextAcc;
         }
         rootWord = acc.cur;
-        uint256 t = treeNo;
-        rootHist[t][acc.cur] = true;
         uint256 i1 = 0;
         unchecked { i1 = (i + 1); }
         if (!((i1 >= i))) revert arithmetic();
         nextLeafIdx = i1;
+        uint256 t = treeNo;
         LeafPosition memory pos = LeafPosition(t, i);
+        leafRecorded[leaf] = true;
+        leafPos[leaf] = pos;
         return pos;
+    }
+
+    function recordCurrentRoot() internal {
+        bytes32 r = rootWord;
+        uint256 t = treeNo;
+        rootHist[t][r] = true;
     }
 
     function boundParamsHash(BoundParams memory bp) internal pure returns (uint256) {
@@ -331,6 +350,8 @@ contract PoolSol {
     }
 
     function insertCommitments(Transaction memory txn) internal returns (LeafPosition memory) {
+        uint256 count = txn.boundParams.commitmentCiphertext.length;
+        rollIfNeeded(count);
         LeafPosition memory zeroPos = LeafPosition(0, 0);
         LeafPosition memory pos = zeroPos;
         if (!((txn.boundParams.commitmentCiphertext.length <= 16))) revert shapeTooLarge();
@@ -343,10 +364,13 @@ contract PoolSol {
             LeafPosition memory next = ((ccIndex == 0) ? r : pos);
             pos = next;
         }
+        recordCurrentRoot();
         return pos;
     }
 
     function insertOwnedCommitments(Transaction memory txn) internal returns (LeafPosition memory) {
+        uint256 count = txn.commitments.length;
+        rollIfNeeded(count);
         LeafPosition memory zeroPos = LeafPosition(0, 0);
         LeafPosition memory pos = zeroPos;
         if (!((txn.commitments.length <= 16))) revert shapeTooLarge();
@@ -356,6 +380,7 @@ contract PoolSol {
             LeafPosition memory next = ((cIndex == 0) ? r : pos);
             pos = next;
         }
+        recordCurrentRoot();
         return pos;
     }
 
@@ -399,6 +424,8 @@ contract PoolSol {
             uint256 fees1 = 0;
             unchecked { fees1 = (feesBefore + fee); }
             if (!((fees1 >= feesBefore))) revert arithmetic();
+            uint256 count = ((0 < fee) ? 2 : 1);
+            rollIfNeeded(count);
             if (!IERC20(token).transferFrom(sender, me, amount)) revert tokenRejected();
             CommitmentPreimage memory preimage = CommitmentPreimage(req.preimage.npk, req.preimage.token, value);
             bytes32 commitment = hashPreimage(preimage);
@@ -431,6 +458,7 @@ contract PoolSol {
                 emit Shield(feePos.treeNumber, feePos.startPosition, feeCs, feeScs, feeFs);
                 emit PreimageRecorded(feeCommitment);
             }
+            recordCurrentRoot();
         }
     }
 
@@ -524,5 +552,20 @@ contract PoolSol {
     function nullifiers(uint256 tree, bytes32 nullifier) external view returns (bool) {
         bool r = nullifierMap[tree][nullifier];
         return r;
+    }
+
+    function leafPositionOf(bytes32 commitment) external view returns (LeafPosition memory) {
+        bool known = leafRecorded[commitment];
+        if (!(known)) revert unknownCommitment();
+        LeafPosition memory pos = leafPos[commitment];
+        return pos;
+    }
+
+    function ownedNullifierOf(address owner, bytes32 commitment) external view returns (bytes32) {
+        bool known = leafRecorded[commitment];
+        if (!(known)) revert unknownCommitment();
+        LeafPosition memory pos = leafPos[commitment];
+        bytes32 n = PoseidonT3.poseidon([bytes32(uint256(uint160(owner))), bytes32(uint256(pos.startPosition))]);
+        return n;
     }
 }

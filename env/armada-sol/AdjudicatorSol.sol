@@ -67,6 +67,9 @@ contract AdjudicatorSol {
     error notFoundRight();
     error poseidonFailed();
     error malformed();
+    error wrongNullifier();
+    error unexpectedMergeTx();
+    error missingMergeTx();
     event Deposited(bytes32 indexed channelId, address asset, uint256 amountHeld);
     event AllocationUpdated(bytes32 indexed channelId, address asset, uint256 initialHoldings, uint256 finalHoldings);
     event Reclaimed(bytes32 indexed sourceChannelId);
@@ -365,6 +368,14 @@ contract AdjudicatorSol {
         return preimage;
     }
 
+    function ownedNullifierOf(bytes32 commitment) internal view returns (bytes32) {
+        address me = address(this);
+        (bool outOk, bytes memory out) = poolAddr.staticcall(abi.encodeWithSelector(bytes4(0x99962f02), me, commitment));
+        if (!outOk) revert poolCallFailed();
+        bytes32 n = abi.decode(out, (bytes32));
+        return n;
+    }
+
     function pool() external view returns (address) {
         return poolAddr;
     }
@@ -402,6 +413,16 @@ contract AdjudicatorSol {
 
     function depositBinding(bytes32 channelId, uint256 expectedHeld) external pure returns (bytes32) {
         bytes32 r = depositBindingOf(channelId, expectedHeld);
+        return r;
+    }
+
+    function depositMergeBindingOf(bytes32 channelId, bytes32 oldCommitment, bytes32 depositCommitment) internal pure returns (bytes32) {
+        bytes32 h = keccak256(abi.encode(channelId, oldCommitment, depositCommitment));
+        return h;
+    }
+
+    function depositMergeBinding(bytes32 channelId, bytes32 oldCommitment, bytes32 depositCommitment) external pure returns (bytes32) {
+        bytes32 r = depositMergeBindingOf(channelId, oldCommitment, depositCommitment);
         return r;
     }
 
@@ -503,7 +524,51 @@ contract AdjudicatorSol {
         emit Concluded(channelId, t);
     }
 
-    function depositFromNote(bytes32 channelId, uint256 expectedHeld, uint256 depositRandom, Transaction[] memory transactions) external {
+    function depositMerge(bytes32 channelId, address asset, uint256 held, uint256 depositVal, bytes32 oldCommitment, bytes32 depositCommitment, uint256 mergedRandom, Transaction[] memory mergeTx) internal returns (bytes32) {
+        if (!((mergeTx.length == 1))) revert missingMergeTx();
+        if (!((0 < mergeTx.length))) revert missingMergeTx();
+        Transaction memory mtx = mergeTx[0];
+        address me = address(this);
+        if (!((mtx.boundParams.adaptContract == me))) revert wrongAdaptContract();
+        if (!((mtx.boundParams.unshield == UnshieldType.none))) revert mustNotUnshield();
+        bytes32 mergeBinding = depositMergeBindingOf(channelId, oldCommitment, depositCommitment);
+        if (!((mtx.boundParams.adaptParams == mergeBinding))) revert wrongAdaptParams();
+        if (!((mtx.nullifiers.length == 2))) revert wrongNullifier();
+        bytes32 expectedOldNullifier = ownedNullifierOf(oldCommitment);
+        bytes32 expectedDepositNullifier = ownedNullifierOf(depositCommitment);
+        if (!((0 < mtx.nullifiers.length))) revert wrongNullifier();
+        bytes32 oldNullifier = mtx.nullifiers[0];
+        if (!((1 < mtx.nullifiers.length))) revert wrongNullifier();
+        bytes32 depositNullifier = mtx.nullifiers[1];
+        if (!((oldNullifier == expectedOldNullifier))) revert wrongNullifier();
+        if (!((depositNullifier == expectedDepositNullifier))) revert wrongNullifier();
+        uint256 amount = 0;
+        unchecked { amount = (held + depositVal); }
+        if (!((amount >= held))) revert arithmetic();
+        bytes32 expectedMergedNpk = ownedNpk(mergedRandom);
+        if (!((mtx.boundParams.publicOutputs.length == 1))) revert noOutput();
+        if (!((0 < mtx.boundParams.publicOutputs.length))) revert noOutput();
+        CommitmentPreimage memory mergedOut = mtx.boundParams.publicOutputs[0];
+        if (!((mergedOut.npk == expectedMergedNpk))) revert collateralNotAdjudicatorOwned();
+        if (!((mergedOut.token.tokenType == TokenType.erc20))) revert collateralNotErc20();
+        if (!((mergedOut.token.tokenAddress == asset))) revert collateralWrongAsset();
+        uint256 mergedOutVal = mergedOut.value;
+        if (!((mergedOutVal == amount))) revert collateralValueMismatch();
+        (bool outOk, bytes memory out) = poolAddr.call(abi.encodeWithSelector(bytes4(0x4b5d810b), mergeTx));
+        if (!outOk) revert poolCallFailed();
+        if (!((out.length == 0))) revert poolCallFailed();
+        if (!((0 < mtx.commitments.length))) revert noOutput();
+        bytes32 mergedCommitment = mtx.commitments[0];
+        CommitmentPreimage memory mergedPreimage = preimageOf(mergedCommitment);
+        if (!((mergedPreimage.npk == expectedMergedNpk))) revert collateralNotAdjudicatorOwned();
+        if (!((mergedPreimage.token.tokenType == TokenType.erc20))) revert collateralNotErc20();
+        if (!((mergedPreimage.token.tokenAddress == asset))) revert collateralWrongAsset();
+        uint256 mergedPreimageVal = mergedPreimage.value;
+        if (!((mergedPreimageVal == amount))) revert collateralValueMismatch();
+        return mergedCommitment;
+    }
+
+    function depositFromNote(bytes32 channelId, uint256 expectedHeld, uint256 depositRandom, uint256 mergedRandom, Transaction[] memory transactions, Transaction[] memory mergeTx) external {
         if (!((transactions.length == 1))) revert notSingleTransaction();
         if (!((0 < transactions.length))) revert notSingleTransaction();
         Transaction memory transaction = transactions[0];
@@ -530,20 +595,29 @@ contract AdjudicatorSol {
         if (!outOk) revert poolCallFailed();
         if (!((out.length == 0))) revert poolCallFailed();
         if (!((0 < transaction.commitments.length))) revert noOutput();
-        bytes32 newCommitment = transaction.commitments[0];
-        CommitmentPreimage memory preimage = preimageOf(newCommitment);
+        bytes32 depositCommitment = transaction.commitments[0];
+        CommitmentPreimage memory preimage = preimageOf(depositCommitment);
         if (!((preimage.npk == expectedNpk))) revert collateralNotAdjudicatorOwned();
         if (!((preimage.token.tokenType == TokenType.erc20))) revert collateralNotErc20();
         if (!((preimage.token.tokenAddress == asset))) revert collateralWrongAsset();
         uint256 depositVal = depositNote.value;
-        uint256 amount = 0;
-        unchecked { amount = (held + depositVal); }
-        if (!((amount >= held))) revert arithmetic();
         uint256 preimageValue = preimage.value;
-        if (!((preimageValue == amount))) revert collateralValueMismatch();
-        holdings[asset][channelId] = newCommitment;
-        holdingsLock[channelId] = 0;
-        emit Deposited(channelId, asset, amount);
+        if (!((preimageValue == depositVal))) revert collateralValueMismatch();
+        if ((held == 0)) {
+            if (!((mergeTx.length == 0))) revert unexpectedMergeTx();
+            holdings[asset][channelId] = depositCommitment;
+            holdingsLock[channelId] = 0;
+            emit Deposited(channelId, asset, depositVal);
+        } else {
+            bytes32 oldCommitment = holdings[asset][channelId];
+            bytes32 mergedCommitment = depositMerge(channelId, asset, held, depositVal, oldCommitment, depositCommitment, mergedRandom, mergeTx);
+            uint256 amount = 0;
+            unchecked { amount = (held + depositVal); }
+            if (!((amount >= held))) revert arithmetic();
+            holdings[asset][channelId] = mergedCommitment;
+            holdingsLock[channelId] = 0;
+            emit Deposited(channelId, asset, amount);
+        }
     }
 
     function transfer(uint256 assetIndex, bytes32 fromChannelId, bytes memory outcomeBytes, bytes32 stateHash, uint256[] memory indices, uint256 remainderRandom, Transaction[] memory spendTx) external {
@@ -571,6 +645,11 @@ contract AdjudicatorSol {
         if (!((tx0.boundParams.adaptContract == me))) revert wrongAdaptContract();
         if (!((tx0.boundParams.unshield == UnshieldType.none))) revert transferNotMint();
         bytes32 currentHolding = holdings[asset][fromChannelId];
+        if (!((tx0.nullifiers.length == 1))) revert wrongNullifier();
+        bytes32 expectedNullifier = ownedNullifierOf(currentHolding);
+        if (!((0 < tx0.nullifiers.length))) revert wrongNullifier();
+        bytes32 nullifier0 = tx0.nullifiers[0];
+        if (!((nullifier0 == expectedNullifier))) revert wrongNullifier();
         bytes32 binding = transferBindingOf(fromChannelId, asset, currentHolding, outcomeHash, stateHash);
         if (!((tx0.boundParams.adaptParams == binding))) revert wrongAdaptParams();
         bytes32 expectedRemainderNpk = ownedNpk(remainderRandom);
@@ -752,6 +831,24 @@ contract AdjudicatorSol {
         if (!((tx0.boundParams.unshield == UnshieldType.none))) revert transferNotMint();
         bytes32 binding = reclaimBindingOf(sourceChannelId, targetChannelId, guaranteeAmount);
         if (!((tx0.boundParams.adaptParams == binding))) revert wrongAdaptParams();
+        bytes32 sourceHolding = holdings[asset][sourceChannelId];
+        bytes32 targetHolding = holdings[asset][targetChannelId];
+        bytes32 expectedSourceNullifier = ownedNullifierOf(sourceHolding);
+        if ((targetHeld == 0)) {
+            if (!((tx0.nullifiers.length == 1))) revert wrongNullifier();
+            if (!((0 < tx0.nullifiers.length))) revert wrongNullifier();
+            bytes32 nullifier0 = tx0.nullifiers[0];
+            if (!((nullifier0 == expectedSourceNullifier))) revert wrongNullifier();
+        } else {
+            bytes32 expectedTargetNullifier = ownedNullifierOf(targetHolding);
+            if (!((tx0.nullifiers.length == 2))) revert wrongNullifier();
+            if (!((0 < tx0.nullifiers.length))) revert wrongNullifier();
+            bytes32 nullifier0 = tx0.nullifiers[0];
+            if (!((1 < tx0.nullifiers.length))) revert wrongNullifier();
+            bytes32 nullifier1 = tx0.nullifiers[1];
+            if (!((nullifier0 == expectedSourceNullifier))) revert wrongNullifier();
+            if (!((nullifier1 == expectedTargetNullifier))) revert wrongNullifier();
+        }
         bytes32 expectedSourceNpk = ownedNpk(sourceRandom);
         bytes32 expectedTargetNpk = ownedNpk(targetRandom);
         if (!((newSourceHeld == 0))) {

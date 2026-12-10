@@ -20,9 +20,15 @@
  *   plain `transact()` Groth16 proof whose SOLE output is a `ContractOwnedOutputRequest(owner:
  *   AdjudicatorSol, random, value)` (`@armada/sdk@2bd39a47`'s now-closed SDK gap) bound via
  *   `encodeDepositBinding(channelId, expectedHeld)`. The first funds the ledger channel from
- *   `held=0`; the second (`held>0` top-up) is EXPECTED TO FAIL -- see its own comment below for
- *   the exact, independently-verified root cause (a genuine `AdjudicatorSol.sol` bug, not a
- *   flaky failure), recorded honestly rather than papered over.
+ *   `held=0`; the second (`held>0` top-up) ALSO real-proves and sends a SECOND, real `2x1_owned`
+ *   `transactOwned()` Groth16 proof (`depositMerge`, selector `0xe85da78c`'s own
+ *   `depositMergeBinding`) merging the existing held note with the fresh deposit note into one
+ *   new held note -- `AdjudicatorSol.sol`'s own fix (armada-laconic-mono @ `6a5ccb55f`) for the
+ *   held>0 drop an earlier revision of this script documented and exercised as a real,
+ *   structural bug. Also proves, via a live `staticCall`, that a mergeTx with its two
+ *   nullifiers swapped (each now bound to the OTHER note, not its own) reverts `wrongNullifier`
+ *   -- `PoolSol.ownedNullifierOf`'s injective per-leaf nullifier binding
+ *   (`PoseidonT3(adjudicator, leafPositionOf(commitment))`), proven live, not by reasoning alone.
  * - `challenge` / `checkpoint` / `conclude`: the funded `[aliceEOA, hubCustodianSol]` LEDGER
  *   channel, `appDefinition = ConsensusAppSol`, carried through all three ForceMove transitions
  *   with a real unanimous candidate at every step, concluding on a REAL outcome (two zero-amount
@@ -57,7 +63,7 @@
  *   no SDK changes needed.
  *
  * Prints one line `VERDICT <name> PASS|FAIL <detail>` per scenario, and exits non-zero on any
- * FAIL (the documented `depositFromNoteTopUp` bug included -- it is a real FAIL, not swallowed).
+ * FAIL.
  */
 
 import { ethers } from "hardhat";
@@ -68,6 +74,7 @@ import { loadAdjudicatorAbi } from "./adjudicator-abi";
 import {
   TOKEN_TYPE_ERC20,
   poolInterface,
+  treeRoot,
   merklePath,
   scanAllLeaves,
   toPositionalShieldRequest,
@@ -110,7 +117,7 @@ const FEE_NUM = 1n;
 const FEE_DEN = 200n;
 
 const DEPOSIT_1_AMOUNT = ethers.parseUnits("20", 6);
-// The held>0 top-up amount: exercised and EXPECTED TO FAIL (see depositFromNoteTopUp's comment).
+// The held>0 top-up amount (merged into the ledger channel's held note by depositFromNoteTopUp).
 const DEPOSIT_2_AMOUNT = ethers.parseUnits("5", 6);
 const HUB_WRAP_AMOUNT = ethers.parseUnits("50", 6);
 
@@ -130,8 +137,7 @@ function recordVerdict(v: { fn: string; pass: boolean; detail: string }) {
 /** Runs one step, recording a PASS verdict with `run`'s returned detail, or a FAIL verdict with
  * the thrown error and re-throwing (a later step can never recover meaningfully from an earlier
  * one's failure in this chain -- each step's inputs are the previous step's real on-chain
- * effects). `depositFromNoteTopUp` below deliberately does NOT use this helper: its failure is
- * expected and must not abort the rest of the chain. */
+ * effects). */
 async function attempt(fn: string, run: () => Promise<string>): Promise<void> {
   try {
     const detail = await run();
@@ -657,7 +663,9 @@ async function main() {
           ledgerChannelId,
           expectedHeld,
           toBig(depositRandomHex),
+          0n,
           decodedTransactions,
+          [],
         ],
       );
       const transactLog = findPoolEvent(receipt, (e) => e.name === "Transact");
@@ -676,6 +684,7 @@ async function main() {
   const depositRandom2 = freshRandomHex();
   let ledgerHeld = 0n;
   let heldNotePosition = -1;
+  let heldNoteRandom = depositRandom1;
 
   await attempt("depositFromNote", async () => {
     const result = await depositOnce(deposit1Note, 0n, depositRandom1);
@@ -696,43 +705,261 @@ async function main() {
     );
   });
 
-  // depositFromNoteTopUp (held>0): EXPECTED TO FAIL. AdjudicatorSol.depositFromNote
-  // (env/armada-sol/AdjudicatorSol.sol) computes `amount = held + depositNote.value` and then
-  // requires `preimageOf(newCommitment).value == amount` -- but PoolSol's own
-  // `recordTransactOutputs` binds `commitments[0] = hashPreimage(publicOutputs[0])`, so
-  // `preimageOf(newCommitment)` IS `depositNote` (same preimage, round-tripped through storage):
-  // `preimage.value === depositNote.value` identically, for ANY value the proof discloses. The
-  // check therefore reduces to `depositNote.value == held + depositNote.value`, which holds only
-  // when `held == 0` -- independent of what value the deposit note carries. depositFromNote can
-  // never succeed on a channel with existing held value: an unconditional, structural bug (not a
-  // flaky or input-dependent one), contradicting armada-laconic labbook
-  // `2026-12-09-charter-full-dsl-and-nitro-scope.md` Ruling 2's "held > 0 incremental note-native
-  // top-ups" requirement. Verified here by actually attempting it against the real chain, not by
-  // reasoning alone -- and NOT swallowed: the real FAIL is recorded, and the rest of the chain
-  // (D-G) continues against `ledgerHeld` from the first deposit alone (the only state the chain
-  // actually reached).
-  try {
-    const result = await depositOnce(deposit2Note, ledgerHeld, depositRandom2);
-    ledgerHeld = result.newHeld;
-    heldNotePosition = result.position;
-    recordVerdict({
-      fn: "depositFromNoteTopUp",
-      pass: true,
-      detail: `held ${ledgerHeld - deposit2Note.noteValue} -> ${ledgerHeld} USDC (the depositFromNote held>0 bug described in this script's comment is NOT present in this build)`,
-    });
-  } catch (err) {
-    recordVerdict({
-      fn: "depositFromNoteTopUp",
-      pass: false,
-      detail:
-        `held>0 top-up reverted as predicted: ${err instanceof Error ? err.message : String(err)}. ` +
-        `ROOT CAUSE (verified against env/armada-sol/AdjudicatorSol.sol): depositFromNote requires ` +
-        `preimageOf(newCommitment).value == held + depositNote.value, but preimageOf(newCommitment) ` +
-        `IS depositNote by PoolSol's own hash-binding, making the check depositNote.value == held + ` +
-        `depositNote.value -- unsatisfiable whenever held != 0, for any deposit value. The channel ` +
-        `keeps its single successful deposit (${ledgerHeld} USDC held) for the rest of this chain.`,
-    });
-  }
+  // depositFromNoteTopUp (held>0): a REAL top-up. `depositFromNote` runs the plain deposit
+  // `transactions` through a real `pool.transact()` call FIRST -- which records the POST-deposit
+  // root into `rootHistory` immediately, inside the SAME top-level call -- then `mergeTx`
+  // (`depositMerge`, a real `2x1_owned` `transactOwned()` Groth16 proof, computed against that
+  // exact post-deposit root) spends `[oldCommitment, depositCommitment]` into one
+  // `mergedCommitment`, strictly bound via `pool.ownedNullifierOf(adjudicator, <commitment>)`
+  // (injective per-leaf nullifiers, `PoolSol`'s own `leafRecorded`/`leafPos` duplicate-commitment
+  // check) and `depositMergeBinding(channelId, oldCommitment, depositCommitment)` -- AdjudicatorSol
+  // .sol's own fix (armada-laconic-mono @ `6a5ccb55f`) for the held>0 drop an earlier revision of
+  // this script documented and exercised as a real, structural bug.
+  await attempt("depositFromNoteTopUp", async () => {
+    const note = deposit2Note;
+    const expectedHeld = ledgerHeld;
+    const oldLeafIndex = heldNotePosition;
+    const oldCommitment = ethers.toBeHex(
+      computeCommitment(
+        poseidon,
+        ownedNpk(adjudicatorAddr as `0x${string}`, toBig(heldNoteRandom)),
+        usdcAddress,
+        expectedHeld,
+      ),
+      32,
+    );
+
+    // Step 1: build + prove the plain deposit transact() -- the SAME shape the first deposit
+    // uses, bound to THIS channel's current `expectedHeld` via encodeDepositBinding.
+    const leavesBeforeDeposit = await scanAllLeaves(
+      pool,
+      poolIface,
+      poseidon,
+      deployBlock,
+    );
+    const preDepositRoot = BigInt(await pool.merkleRoot());
+    const treeNumber = Number(await pool.treeNumber());
+    const depositWitness: BuildWitnessParams = {
+      inputs: [
+        {
+          random: note.random,
+          value: note.noteValue,
+          position: note.position,
+          merkleProofElements: merklePath(
+            poseidon,
+            leavesBeforeDeposit,
+            note.position,
+          ),
+        },
+      ],
+      outputs: [
+        {
+          kind: "contractOwned",
+          owner: adjudicatorAddr as `0x${string}`,
+          random: toBig(depositRandom2),
+          value: note.noteValue,
+        },
+      ],
+      tokenAddress: usdcAddress as `0x${string}`,
+      sender: aliceSenderContext,
+      signer: aliceSigner,
+      summary: {
+        tokenAddress: usdcAddress,
+        inputTotal: note.noteValue,
+        outputs: [],
+        changeValue: 0n,
+      },
+      merkleRoot: preDepositRoot,
+      treeNumber,
+      chainType: 0,
+      chainId: 31337,
+      adaptContract: adjudicatorAddr as `0x${string}`,
+      adaptParams: encodeDepositBinding(ledgerChannelId, expectedHeld),
+    };
+    const plainProver = createSnarkjsProver();
+    let depositTransactions: unknown[];
+    try {
+      const handle = await prove({
+        witness: depositWitness,
+        artifacts: plainArtifacts(),
+        prover: plainProver,
+        poolAddress: poolSol as `0x${string}`,
+      });
+      const decoded = poolIface.decodeFunctionData(
+        "transact",
+        handle.toTransactCalldata().data,
+      );
+      depositTransactions = (decoded[0] as ethers.Result).toArray(true);
+    } finally {
+      await plainProver.close();
+    }
+
+    // Step 2: the exact post-depositTx tree -- depositCommitment inserts at the CURRENT
+    // nextLeafIndex (the deposit's single-tx batch mints exactly one leaf), computed locally
+    // with pool-tree.ts's own incremental-tree math (the SAME math PoolSol.insertLeaf uses).
+    const depositCommitmentBig = computeCommitment(
+      poseidon,
+      ownedNpk(adjudicatorAddr as `0x${string}`, toBig(depositRandom2)),
+      usdcAddress,
+      note.noteValue,
+    );
+    const depositCommitment = ethers.toBeHex(depositCommitmentBig, 32);
+    const depositLeafIndex = Number(await pool.nextLeafIndex());
+    const postDepositLeaves = [...leavesBeforeDeposit, depositCommitmentBig];
+    const postDepositRoot = treeRoot(poseidon, postDepositLeaves);
+
+    // Step 3: the live contract's own depositMergeBinding view -- never just computed locally.
+    const mergeBinding = (await adjudicator.depositMergeBinding(
+      ledgerChannelId,
+      oldCommitment,
+      depositCommitment,
+    )) as string;
+
+    // Step 4: a REAL 2x1_owned Groth16 proof spending [oldCommitment, depositCommitment] against
+    // the post-deposit root, minting one mergedCommitment -- strictly bound via `ownerField`
+    // (the SAME Poseidon(ownerField, leafIndex) formula `pool.ownedNullifierOf` checks on chain)
+    // and `mergeBinding`.
+    const mergedRandomHex = freshRandomHex();
+    const mergeWitness: BuildOwnedWitnessParams = {
+      inputs: [
+        {
+          random: heldNoteRandom,
+          value: expectedHeld,
+          position: oldLeafIndex,
+          merkleProofElements: merklePath(
+            poseidon,
+            postDepositLeaves,
+            oldLeafIndex,
+          ),
+        },
+        {
+          random: depositRandom2,
+          value: note.noteValue,
+          position: depositLeafIndex,
+          merkleProofElements: merklePath(
+            poseidon,
+            postDepositLeaves,
+            depositLeafIndex,
+          ),
+        },
+      ],
+      outputs: [
+        {
+          kind: "contractOwned",
+          owner: adjudicatorAddr as `0x${string}`,
+          random: toBig(mergedRandomHex),
+          value: expectedHeld + note.noteValue,
+        },
+      ],
+      tokenAddress: usdcAddress as `0x${string}`,
+      sender: aliceSenderContext,
+      summary: {
+        tokenAddress: usdcAddress,
+        inputTotal: expectedHeld + note.noteValue,
+        outputs: [],
+        changeValue: 0n,
+      },
+      merkleRoot: postDepositRoot,
+      treeNumber,
+      chainType: 0,
+      chainId: 31337,
+      adaptContract: adjudicatorAddr as `0x${string}`,
+      adaptParams: mergeBinding as `0x${string}`,
+      ownerField: asOwnerField(BigInt(adjudicatorAddr)),
+    };
+    const ownedProver = createSnarkjsProver();
+    let mergeTransactions: unknown[];
+    try {
+      const handle = await proveOwnedTransaction({
+        witness: mergeWitness,
+        artifacts: ownedArtifacts(),
+        prover: ownedProver,
+        poolAddress: poolSol as `0x${string}`,
+      });
+      const decoded = poolIface.decodeFunctionData(
+        "transactOwned",
+        handle.toTransactCalldata().data,
+      );
+      mergeTransactions = (decoded[0] as ethers.Result).toArray(true);
+    } finally {
+      await ownedProver.close();
+    }
+
+    // Negative discrimination: a tampered mergeTx with its two nullifiers SWAPPED (each now "a
+    // different note's nullifier" in the other's slot) must revert wrongNullifier() --
+    // AdjudicatorSol.depositMerge checks this BEFORE it ever calls the pool's own proof
+    // verification, so the staticCall below never reaches a real Groth16 check -- proven live,
+    // not by reasoning alone.
+    const realTx = mergeTransactions[0] as unknown[];
+    const realNullifiers = realTx[2] as string[];
+    const tamperedTx = [...realTx];
+    tamperedTx[2] = [realNullifiers[1], realNullifiers[0]];
+    try {
+      await adjudicator
+        .getFunction("depositFromNote")
+        .staticCall(
+          ledgerChannelId,
+          expectedHeld,
+          toBig(depositRandom2),
+          toBig(mergedRandomHex),
+          depositTransactions,
+          [tamperedTx],
+        );
+      throw new Error(
+        "depositFromNote staticCall with swapped mergeTx nullifiers unexpectedly succeeded",
+      );
+    } catch (err) {
+      const e = err as { data?: string; shortMessage?: string };
+      const decoded = e.data
+        ? adjudicator.interface.parseError(e.data)?.name
+        : undefined;
+      if (decoded !== "wrongNullifier")
+        throw new Error(
+          `expected a wrongNullifier revert from the swapped-nullifier mergeTx, got ` +
+            `${decoded ?? e.shortMessage ?? String(err)}`,
+        );
+    }
+
+    // Step 5: the REAL depositFromNote call.
+    const receipt = await callAndSend(
+      adjudicator.connect(broadcaster) as typeof adjudicator,
+      "depositFromNote",
+      [
+        ledgerChannelId,
+        expectedHeld,
+        toBig(depositRandom2),
+        toBig(mergedRandomHex),
+        depositTransactions,
+        mergeTransactions,
+      ],
+    );
+    const transactOwnedLog = findPoolEvent(
+      receipt,
+      (e) => e.name === "TransactOwned",
+    );
+    if (!transactOwnedLog)
+      throw new Error(
+        "depositFromNoteTopUp: no TransactOwned event in the receipt",
+      );
+    const newHeld = expectedHeld + note.noteValue;
+    const onChainHeld: bigint = await adjudicator.heldValue(
+      usdcAddress,
+      ledgerChannelId,
+    );
+    if (onChainHeld !== newHeld)
+      throw new Error(`heldValue() reads ${onChainHeld}, expected ${newHeld}`);
+
+    ledgerHeld = newHeld;
+    heldNotePosition = Number(transactOwnedLog.args.startPosition);
+    heldNoteRandom = mergedRandomHex;
+
+    return (
+      `channelId ${ledgerChannelId}; held ${expectedHeld} -> ${ledgerHeld} USDC via a real ` +
+      `2x1_owned transactOwned() merge proof (oldCommitment@${oldLeafIndex} + depositCommitment@` +
+      `${depositLeafIndex} -> mergedCommitment@${heldNotePosition}); swapped-nullifier mergeTx ` +
+      `confirmed wrongNullifier() live`
+    );
+  });
 
   // ── D. challenge -> checkpoint -> conclude, run on BOTH channels: the LEDGER channel
   // concludes on a real outcome (two zero-amount placeholders + a GUARANTEE naming the virtual
@@ -964,7 +1191,7 @@ async function main() {
     const witness: BuildOwnedWitnessParams = {
       inputs: [
         {
-          random: depositRandom1,
+          random: heldNoteRandom,
           value: ledgerHeld,
           position: heldNotePosition,
           merkleProofElements: path,

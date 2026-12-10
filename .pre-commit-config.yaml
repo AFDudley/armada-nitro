@@ -281,8 +281,8 @@ repos:
       # script/LocalArmada.s.sol, the one surviving script, deploys nothing via those two
       # patterns). The Charter custodian/adjudicator/ConsensusApp/pool/verifier deploy through
       # env/reconciler/modules/armada_sol.py (raw creation bytecode, not a forge script) instead;
-      # every one of their real runtime sizes is well under the limit (AdjudicatorSol.sol 16382 B,
-      # PoolSol.sol 10913 B, Groth16Verifier.sol 5458 B, HubCustodianSol.sol 1898 B,
+      # every one of their real runtime sizes is well under the limit (AdjudicatorSol.sol 17465 B,
+      # PoolSol.sol 11465 B, Groth16Verifier.sol 5458 B, HubCustodianSol.sol 1898 B,
       # ConsensusAppSol.sol 1595 B -- env/armada-sol/*-provenance.json's own runtimeLength
       # fields), but this hook has no forge-script-based way left to check that automatically.
       # Tracked as follow-up: size-check env/armada-sol/*.sol directly against
