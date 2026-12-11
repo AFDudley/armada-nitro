@@ -106,10 +106,13 @@ from reconciler.modules.armada import _SEPOLIA_POOL, _TESTING_ARTIFACT_CONFIGS
 # `transactOwned`/`verifyOwned` path (AdjudicatorSol's own `depositFromNote`/`transfer`/
 # `reclaim`, each a single-nullifier/single-commitment owned spend, PLUS `depositFromNote`'s
 # `depositMerge` held>0 top-up path, a two-nullifier/single-commitment owned spend merging the
-# existing held note with the fresh deposit note) -- armada-circuits' real `N+M+3` IC
-# `TransactOwned` build (armada-circuits @ w1-circuits-owned-shapes) has every shape 1x1_owned
-# through 8x4_owned; (1, 1) and (2, 1) are the only shapes AdjudicatorSol's own usage needs.
-_OWNED_TESTING_ARTIFACT_CONFIGS: list[tuple[int, int]] = [(1, 1), (2, 1)]
+# existing held note with the fresh deposit note, PLUS `transfer`'s two-output dual-asset exit
+# path, a single-nullifier/two-commitment owned spend that splits a held note into two payout
+# notes -- e.g. `[Alice, Hub]` or `[Alice, remainder]` -- for an arbitrary swap amount against a
+# non-1:1 Aave v3 `waUSDC` exchange rate) -- armada-circuits' real `N+M+3` IC `TransactOwned`
+# build (armada-circuits @ w1-circuits-owned-shapes) has every shape 1x1_owned through
+# 8x4_owned; (1, 1), (1, 2) and (2, 1) are the only shapes AdjudicatorSol's own usage needs.
+_OWNED_TESTING_ARTIFACT_CONFIGS: list[tuple[int, int]] = [(1, 1), (1, 2), (2, 1)]
 
 _SOURCE_DIR = Path(__file__).resolve().parents[2] / "armada-sol"
 _SOURCE = _SOURCE_DIR / "PoolSol.sol"
