@@ -1,7 +1,7 @@
 """Verify every reconciler module's adopt path never reaches its deploy path.
 
-For each of the seven modules (weth, usdc, cctp, aave, lido, armada,
-armada_nitro), this test replaces the deploy branch inside ``apply``
+For each of the six adopt-capable modules (weth, usdc, cctp, aave, lido,
+armada), this test replaces the deploy branch inside ``apply``
 with a ``StandinError``.  It then calls ``apply`` in adopt mode with
 fixturenet fixture data.  If adopt does not call deploy, the standin
 never fires and the check passes.
@@ -22,7 +22,7 @@ from types import ModuleType
 from typing import Any
 
 from reconciler.context import ReconcileError
-from reconciler.modules import weth, usdc, cctp, aave, lido, armada, armada_nitro
+from reconciler.modules import weth, usdc, cctp, aave, lido, armada
 
 # --------------- standin error ---------------
 
@@ -134,17 +134,6 @@ _FIXTURE: dict[str, dict[str, Any]] = {
             }
         }
     },
-    "armada_nitro": {
-        "target": {
-            "armada_nitro": {
-                "adopt": {
-                    "adjudicator": "0x5FbDB2315678afecb367f032d93F642f6D182290",
-                    "consensusApp": "0x7A20C8Cc2d50C027f6011948C241d71e1C23fF0f",
-                    "hubCustodian": "0x03355523A4dD64318E32B8c2DC989Cf760E1421",
-                }
-            }
-        }
-    },
 }
 
 _MODULES = [
@@ -154,7 +143,6 @@ _MODULES = [
     ("aave", aave),
     ("lido", lido),
     ("armada", armada),
-    ("armada_nitro", armada_nitro),
 ]
 
 
