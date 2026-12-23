@@ -38,6 +38,7 @@ node_modules/
 
 # exophial runtime state (config.yaml is tracked)
 .pebbles/reducer_ledger.jsonl
+.pebbles/*.lock
 .exophial/*
 !.exophial/config.yaml
 !.exophial/lkb/
@@ -57,6 +58,8 @@ node_modules/
 .worktrees/
 # Run artifacts that script/FixturenetScenario.s.sol writes during a fixturenet run
 /deployments/fixturenet-scenario-*
+/deployments/check-*
+/node-compile-cache/
 
 # N4: zk-app circuit build artifacts (reproducible via docs/tasks/N4-zk-forcemove-app.md S2)
 test/fixtures/zk-app/trivial/*.ptau
