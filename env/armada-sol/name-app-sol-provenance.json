@@ -1,0 +1,21 @@
+{
+  "monorepoCommit": "13d8cda4a2abb8b1c74dcb79ac8df8e343222c35",
+  "source": "armada-sol/out/NameAppSol.sol",
+  "sourceSha256": "1f2e56fd104364a222b292c98b7a4e647d9185fa02d6dbade769979026c8da78",
+  "solc": {
+    "version": "0.8.31",
+    "viaIR": true,
+    "optimizerRuns": 200,
+    "evmVersion": "osaka"
+  },
+  "machine": "armada-sol/ArmadaSol/NameAppMachine.lean",
+  "theorems": [
+    "ArmadaSol.NameApp.validateNameState_ok_iff",
+    "ArmadaSol.NameApp.NameAppSol_stateIsSupported_ok_iff",
+    "ArmadaSol.NameApp.nameApp_refuses_non_owner",
+    "ArmadaSol.NameApp.nameApp_refuses_authority_switch",
+    "ArmadaSol.NameApp.nameApp_refuses_non_sequential_turn",
+    "ArmadaSol.NameApp.nameApp_refuses_empty_set_target",
+    "ArmadaSol.NameApp.nameApp_refuses_nonzero_delete_target"
+  ]
+}
