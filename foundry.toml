@@ -43,6 +43,11 @@ libraries = [
     # env/armada-sol/AdjudicatorSol.sol declares its own PoseidonT3 too (full-Nitro-parity
     # rebuild's `ownedNpk`), the same flattened-single-file reason as PoolSol.sol above.
     "env/armada-sol/AdjudicatorSol.sol:PoseidonT3:0x00000000000000000000000000000000000e0503",
+    # Task 1.1: DailyAggregatorSol & RootChainSol link externally to BlobHashExternal (EIP-4844
+    # BLOBHASH opcode via DELEGATECALL) and FROSTExternal (shared with HubCustodianSol).
+    "env/armada-sol/DailyAggregatorSol.sol:BlobHash:0x0000000000000000000000000000000000b10b49",
+    "env/armada-sol/RootChainSol.sol:BlobHash:0x0000000000000000000000000000000000b10b49",
+    "env/armada-sol/RootChainSol.sol:FROST:0x0000000000000000000000000000000000f2057E",
 ]
 
 # arn-831: the production fixturenet deploy (env/reconciler/modules/armada_nitro.py,

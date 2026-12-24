@@ -1,0 +1,13 @@
+{
+  "monorepoCommit": "e14bb4a2c475067181252c2199019a42b2cae252",
+  "source": "armada-sol/out/DailyAggregatorSol.sol",
+  "sourceSha256": "287574f9180f7d865ea6759a5a96e0c803e115716edf64560a164539c7e7c9ec",
+  "solc": {
+    "version": "0.8.31",
+    "viaIR": true,
+    "optimizerRuns": 200,
+    "evmVersion": "osaka"
+  },
+  "machine": "armada-sol/ArmadaSol/DailyAggregatorMachine.lean",
+  "certificate": "ArmadaSol.DailyAggregator.dailyAggregatorCertificate"
+}
