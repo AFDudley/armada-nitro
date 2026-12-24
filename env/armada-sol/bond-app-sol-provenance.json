@@ -1,0 +1,18 @@
+{
+  "monorepoCommit": "82613d69655deca26f533ee72dcd59444fc25204",
+  "source": "armada-sol/out/BondAppSol.sol",
+  "sourceSha256": "8dd97c49cf894b5480ea13444af7f1ba87e6f03efc0a00b7c7544db178fcdc18",
+  "solc": {
+    "version": "0.8.31",
+    "viaIR": true,
+    "optimizerRuns": 200,
+    "evmVersion": "osaka"
+  },
+  "machine": "armada-sol/ArmadaSol/BondAppMachine.lean",
+  "theorems": [
+    "ArmadaSol.BondApp.BondAppSol_stateIsSupported_ok_iff",
+    "ArmadaSol.BondApp.bondApp_refuses_slash_when_unslashed",
+    "ArmadaSol.BondApp.bondApp_refuses_party_exit_when_active",
+    "ArmadaSol.BondApp.bondApp_refuses_party_exit_when_slashed"
+  ]
+}

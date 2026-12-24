@@ -48,6 +48,8 @@ libraries = [
     "env/armada-sol/DailyAggregatorSol.sol:BlobHash:0x0000000000000000000000000000000000b10b49",
     "env/armada-sol/RootChainSol.sol:BlobHash:0x0000000000000000000000000000000000b10b49",
     "env/armada-sol/RootChainSol.sol:FROST:0x0000000000000000000000000000000000f2057E",
+    # Task 1.3: SlashingArbiterSol links externally to the same FROSTExternal deployment.
+    "env/armada-sol/SlashingArbiterSol.sol:FROST:0x0000000000000000000000000000000000f2057E",
 ]
 
 # arn-831: the production fixturenet deploy (env/reconciler/modules/armada_nitro.py,
