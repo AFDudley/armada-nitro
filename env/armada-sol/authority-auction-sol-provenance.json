@@ -1,0 +1,24 @@
+{
+  "monorepoCommit": "00a92be400602f86246c44f3e2498d0f05307810",
+  "source": "armada-sol/out/AuthorityAuctionSol.sol",
+  "sourceSha256": "6d74f99eb9f736c80a61791184c68a3c49a0a16e5c185ef59def8a5565816a92",
+  "solc": {
+    "version": "0.8.31",
+    "viaIR": true,
+    "optimizerRuns": 200,
+    "evmVersion": "osaka"
+  },
+  "machine": "armada-sol/ArmadaSol/AuthorityAuctionMachine.lean",
+  "theorems": [
+    "ArmadaSol.AuthorityAuction.vickreyStep_preserves_order",
+    "ArmadaSol.AuthorityAuction.openAuction_refuses_owned_authority",
+    "ArmadaSol.AuthorityAuction.commitBid_refuses_after_deadline",
+    "ArmadaSol.AuthorityAuction.settleAuction_rejects_settled",
+    "ArmadaSol.AuthorityAuction.settleAuction_sound",
+    "ArmadaSol.AuthorityAuction.claimRefund_rejects_already_refunded",
+    "ArmadaSol.AuthorityAuction.claimRefund_rejects_unrevealed",
+    "ArmadaSol.AuthorityAuction.claimRefund_sound",
+    "ArmadaSol.AuthorityAuction.transferAuthority_sound",
+    "ArmadaSol.AuthorityAuction.delegateSubAuthority_sound"
+  ]
+}
