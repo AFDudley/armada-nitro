@@ -1,7 +1,7 @@
 {
-  "monorepoCommit": "00a92be400602f86246c44f3e2498d0f05307810",
+  "monorepoCommit": "885ca4388c5a59cd58cc3ee76d9ee3c776ae5800",
   "source": "armada-sol/out/AuthorityAuctionSol.sol",
-  "sourceSha256": "6d74f99eb9f736c80a61791184c68a3c49a0a16e5c185ef59def8a5565816a92",
+  "sourceSha256": "281b3eeb6d5ff7f6ef4531b6a2f9a175ca812684074b89d4e8ef78db37289ed9",
   "solc": {
     "version": "0.8.31",
     "viaIR": true,

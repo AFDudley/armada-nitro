@@ -360,18 +360,43 @@ contract AuthorityAuctionSolTest is Test {
         auction.settleAuction(AUTH_REOPEN);
         assertEq(auction.ownerOf(AUTH_REOPEN), alice);
 
-        // Non-owner cannot delegate sub-authority; Alice delegates SUB_BRAINS to Bob.
+        // Non-owner cannot delegate sub-authority; Alice delegates SUB_BRAINS label to Bob.
         vm.prank(bob);
         vm.expectRevert(AuthorityAuctionSol.notAuthorityOwner.selector);
         auction.delegateSubAuthority(AUTH_REOPEN, SUB_BRAINS, bob);
 
-        vm.prank(alice);
-        auction.delegateSubAuthority(AUTH_REOPEN, SUB_BRAINS, bob);
-        assertEq(auction.ownerOf(SUB_BRAINS), bob);
+        assertEq(auction.SUB_AUTHORITY_DOMAIN(), keccak256("ARMADA_SUB_AUTHORITY_V1"));
+        bytes32 expectedSub =
+            keccak256(abi.encode(auction.SUB_AUTHORITY_DOMAIN(), AUTH_REOPEN, SUB_BRAINS));
 
-        // Bob can immediately checkpoint SUB_BRAINS on real AdjudicatorSol via NameAppSol.
-        bytes32 subChannel = _checkpointName(bob, BOB_KEY, 9, SUB_BRAINS, LRN_BRAIN, CID_V1, 1);
+        vm.prank(alice);
+        bytes32 derivedSub = auction.delegateSubAuthority(AUTH_REOPEN, SUB_BRAINS, bob);
+        assertEq(derivedSub, expectedSub);
+        assertEq(auction.ownerOf(derivedSub), bob);
+        // Raw label hash is untouched (cannot hijack arbitrary top-level authority keys).
+        assertEq(auction.ownerOf(SUB_BRAINS), address(0));
+
+        // Regression test (INV-AUCTION-01): owning AUTH_REOPEN cannot hijack unowned AUTH_EQUANIMITY.
+        vm.prank(alice);
+        bytes32 nestedEq = auction.delegateSubAuthority(AUTH_REOPEN, AUTH_EQUANIMITY, bob);
+        assertEq(
+            nestedEq,
+            keccak256(abi.encode(auction.SUB_AUTHORITY_DOMAIN(), AUTH_REOPEN, AUTH_EQUANIMITY))
+        );
+        assertEq(auction.ownerOf(nestedEq), bob);
+        assertEq(auction.ownerOf(AUTH_EQUANIMITY), address(0));
+
+        // Duplicate delegation of the same (parentHash, labelHash) reverts.
+        vm.prank(alice);
+        vm.expectRevert(AuthorityAuctionSol.subAuthorityAlreadyOwned.selector);
+        auction.delegateSubAuthority(AUTH_REOPEN, SUB_BRAINS, carol);
+
+        // Bob can checkpoint derivedSub on real AdjudicatorSol via NameAppSol, not AUTH_EQUANIMITY.
+        bytes32 subChannel = _checkpointName(bob, BOB_KEY, 9, derivedSub, LRN_BRAIN, CID_V1, 1);
         assertEq(_statusTurnNum(subChannel), 1);
+
+        vm.expectRevert(AdjudicatorSol.notSupported.selector);
+        _checkpointName(bob, BOB_KEY, 10, AUTH_EQUANIMITY, LRN_BRAIN, CID_V1, 1);
 
         // Alice transfers AUTH_REOPEN to Carol -> Alice can no longer checkpoint; Carol can.
         vm.prank(alice);

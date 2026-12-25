@@ -43,6 +43,7 @@ contract AuthorityAuctionSol {
     event SubAuthorityDelegated(bytes32 indexed parentHash, bytes32 indexed subHash, address indexed subOwner);
     enum AuctionPhase { none, open, settled }
     enum BidStatus { none, committed, revealed }
+    enum RefundStatus { pending, refunded }
     struct AuctionState {
         AuctionPhase phase;
         uint256 commitsEndTime;
@@ -58,9 +59,10 @@ contract AuthorityAuctionSol {
         bytes32 commitHash;
         uint256 bidAmount;
         uint256 escrowed;
-        bool refunded;
+        RefundStatus refunded;
     }
     bytes32 public constant BID_COMMIT_TYPEHASH = 0x04924ec70e17e436144b6f1a8fd0fba3d8cc6958f7673f55a5b64e4d4ee25a47;
+    bytes32 public constant SUB_AUTHORITY_DOMAIN = 0x03feace024c1daa229c3c5911af35f83c51cd59de8344efc44c917f134926352;
     mapping(bytes32 => address) internal authorities;
     mapping(bytes32 => uint256) internal latestRound;
     mapping(bytes32 => AuctionState) internal auctions;
@@ -173,7 +175,7 @@ contract AuthorityAuctionSol {
         BidEntry memory existing = bids[bKey];
         if (!((existing.status == BidStatus.none))) revert bidAlreadyCommitted();
         address me = address(this);
-        BidEntry memory entry = BidEntry(BidStatus.committed, commitHash, 0, revealFee, false);
+        BidEntry memory entry = BidEntry(BidStatus.committed, commitHash, 0, revealFee, RefundStatus.pending);
         bids[bKey] = entry;
         if ((0 < commitFee)) {
             if (!IERC20(paymentToken).transferFrom(sender, treasury, commitFee)) revert tokenRejected();
@@ -212,7 +214,7 @@ contract AuthorityAuctionSol {
         address nextWinner = (isFirst ? sender : (beatsHighest ? sender : a.highestBidder));
         uint256 nextHigh = (isFirst ? bidAmount : (beatsHighest ? bidAmount : a.highestBid));
         uint256 nextSecond = (isFirst ? 0 : (beatsHighest ? a.highestBid : (beatsSecond ? bidAmount : a.secondHighestBid)));
-        BidEntry memory updatedBid = BidEntry(BidStatus.revealed, b.commitHash, bidAmount, newEscrow, false);
+        BidEntry memory updatedBid = BidEntry(BidStatus.revealed, b.commitHash, bidAmount, newEscrow, RefundStatus.pending);
         AuctionState memory updatedAuction = AuctionState(a.phase, a.commitsEndTime, a.revealsEndTime, nextWinner, nextHigh, nextSecond, newCount, 0);
         bids[bKey] = updatedBid;
         auctions[aKey] = updatedAuction;
@@ -264,9 +266,9 @@ contract AuthorityAuctionSol {
         bytes32 bKey = bidKeyOf(authorityHash, round, sender);
         BidEntry memory b = bids[bKey];
         if (!((b.status == BidStatus.revealed))) revert bidNotRevealed();
-        if (!(!(b.refunded))) revert alreadyRefunded();
+        if (!((b.refunded == RefundStatus.pending))) revert alreadyRefunded();
         uint256 amt = b.escrowed;
-        BidEntry memory cleared = BidEntry(b.status, b.commitHash, b.bidAmount, 0, true);
+        BidEntry memory cleared = BidEntry(b.status, b.commitHash, b.bidAmount, 0, RefundStatus.refunded);
         bids[bKey] = cleared;
         if ((0 < amt)) {
             if (!IERC20(paymentToken).transfer(sender, amt)) revert tokenRejected();
@@ -281,9 +283,9 @@ contract AuthorityAuctionSol {
         bytes32 bKey = bidKeyOf(authorityHash, round, bidder);
         BidEntry memory b = bids[bKey];
         if (!((b.status == BidStatus.committed))) revert bidNotForfeitable();
-        if (!(!(b.refunded))) revert alreadyRefunded();
+        if (!((b.refunded == RefundStatus.pending))) revert alreadyRefunded();
         uint256 amt = b.escrowed;
-        BidEntry memory cleared = BidEntry(b.status, b.commitHash, 0, 0, true);
+        BidEntry memory cleared = BidEntry(b.status, b.commitHash, 0, 0, RefundStatus.refunded);
         bids[bKey] = cleared;
         if ((0 < amt)) {
             if (!IERC20(paymentToken).transfer(treasury, amt)) revert tokenRejected();
@@ -301,16 +303,18 @@ contract AuthorityAuctionSol {
         emit AuthorityTransferred(authorityHash, sender, newOwner);
     }
 
-    function delegateSubAuthority(bytes32 parentHash, bytes32 subHash, address subOwner) external {
-        if (!((uint256(subHash) != 0))) revert emptyAuthorityHash();
+    function delegateSubAuthority(bytes32 parentHash, bytes32 labelHash, address subOwner) external returns (bytes32) {
+        if (!((uint256(labelHash) != 0))) revert emptyAuthorityHash();
         if (!((subOwner != address(0)))) revert invalidOwner();
         address sender = msg.sender;
         if (!((sender != address(0)))) revert notAuthorityOwner();
         address parentOwner = authorities[parentHash];
         if (!((parentOwner == sender))) revert notAuthorityOwner();
+        bytes32 subHash = keccak256(abi.encode(SUB_AUTHORITY_DOMAIN, parentHash, labelHash));
         address curSubOwner = authorities[subHash];
         if (!((curSubOwner == address(0)))) revert subAuthorityAlreadyOwned();
         authorities[subHash] = subOwner;
         emit SubAuthorityDelegated(parentHash, subHash, subOwner);
+        return subHash;
     }
 }
