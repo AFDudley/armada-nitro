@@ -14,6 +14,8 @@ target state and writes a deployment manifest that the gate jobs and armada-clie
 
 For a live walkthrough of the end-to-end flow, see
 [the Armada client demo](https://afdudley.github.io/armada-laconic/armada-client-option2-e2e-demo.html).
+For the current feature and test coverage matrix (verified passing, failing/broken, and untested/deferred), see
+[`docs/FEATURE_TEST_STATUS.md`](docs/FEATURE_TEST_STATUS.md).
 
 ## Contract behavior
 
@@ -36,19 +38,13 @@ word, so a participant contract can only refuse its own signatures. Counterparti
 code: a custodian that stops accepting its own delegate's signatures blocks the counterparty from proving hub-signed
 states. Clients should open channels only with custodians whose code hash they have verified.
 
-**Hub custodian.** `execute(target, value, data, groupSignature)` performs one call authorized by a FROST(secp256k1,
-KECCAK-256) group key over `operationHash(nonce, …)`, which binds chain id, custodian address and nonce. Delegate and
-group-key administration are `onlySelf` and reached through `execute`. `revokeDelegate` takes effect after
-`revocationDelay`; a counterparty holding a state signed by that delegate must register it (challenge or checkpoint)
-before then, so `revocationDelay` must exceed every channel's challenge duration plus the counterparty's response
-time.
-
-**Charter `HubCustodianSol` and `AdjudicatorSol`.** The Charter build of the hub custodian authorizes every operation
-with a 2-of-3 FROST threshold signature over the operation hash: `isValidSignature` verifies the group signature
-against the registered group key and reports EIP-1271's valid/invalid magic value accordingly, so counterparties
-verify the hub's channel states without trusting any single signer. `AdjudicatorSol` is deployed with an immutable
-allow-list of assets (the fixturenet's USDC, WETH, wstETH and `waUSDC`), so `deposit` and `depositFromNote` revert
-for any asset not on that list.
+**Hub custodian (`HubCustodianSol`).** `execute(target, value, data, groupSignature)` performs one call authorized by a
+2-of-3 FROST(secp256k1, KECCAK-256) threshold signature over `operationHash(nonce, …)`, which binds chain id, custodian
+address, and nonce. Group-key rotation (`rotateGroupKey`) is `onlySelf` and reached through `execute`; there are no
+delegate ECDSA keys. `isValidSignature` verifies the group signature against the registered group key and reports
+EIP-1271's valid/invalid magic value accordingly, so counterparties verify the hub's channel states without trusting any
+single signer. `AdjudicatorSol` is deployed with an immutable allow-list of assets (the fixturenet's USDC, WETH, wstETH,
+and `waUSDC`), so `depositFromNote` reverts for any asset not on that list.
 
 **Charter `Groth16Verifier` and `PoolSol`.** `Groth16Verifier` registers two families of verifying keys per
 nullifier/commitment shape: a plain key for ordinary privacy-pool transactions, and a contract-owned key
@@ -139,15 +135,6 @@ cd env/reconciler && python3 -m pytest tests/test_armada_sol_charter.py
 
 ## Sepolia
 
-`script/Deploy.s.sol` deploys the adjudicator, `ConsensusApp` and one custodian against an existing pool and writes
-`deployments/<chainId>.json`:
-
-```sh
-ARMADA_POOL=0x5f3324b47b3CFf937BB67C30B362898E193e5216 \
-HUB_GROUP_KEY_X=0x… HUB_GROUP_KEY_Y=0x… HUB_REVOCATION_DELAY=604800 \
-forge script script/Deploy.s.sol --rpc-url $SEPOLIA_RPC --broadcast --private-key $KEY
-```
-
-Simulated against Sepolia `demo3`: about 8.6M gas. The group key comes from the hub's FROST DKG. Funding a channel
-on Sepolia needs a real unshield proof whose `adaptContract`/`adaptParams` are set as above; the demo3 pool verifies
-proofs.
+Sepolia deployment is currently out of scope (see [`docs/ENVIRONMENT.md`](docs/ENVIRONMENT.md)); the legacy pre-Charter
+`script/Deploy.s.sol` script was removed in the Wave 3 Charter cutover (`8eb62267`). Charter contracts are deployed and
+runtime-verified via `env/reconciler/modules/armada_sol.py` against the local PoS fixturenet.
